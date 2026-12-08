@@ -1,6 +1,11 @@
 import pandas as pd  # library for data analysis
 import requests  # library to handle requests
-from bs4 import BeautifulSoup  # library to parse HTML documents
+
+
+def _soup(text):
+    from bs4 import BeautifulSoup  # `pip install bulkhours[hpc]`; not needed to import the package
+
+    return BeautifulSoup(text, "html.parser")
 
 
 def get_html_object(wpage, in_table, wsite="https://en.wikipedia.org/wiki/", verbose=False, sclass="wikitable"):
@@ -9,7 +14,7 @@ def get_html_object(wpage, in_table, wsite="https://en.wikipedia.org/wiki/", ver
 
     # Get the page in the form of html
     response = requests.get(url)
-    soup = BeautifulSoup(response.text, "html.parser")
+    soup = _soup(response.text)
 
     my_tables = (
         soup.find_all("table", {"class": "wikitable"})
@@ -32,7 +37,7 @@ def get_engraving_scale(verbose=False):
         sclass="sidebar-content",
     )
 
-    lines = BeautifulSoup(str(table), "html.parser").find_all("li")
+    lines = _soup(str(table)).find_all("li")
     data = []
     for line in lines:
         year = str(line)[-9:-5]
@@ -52,7 +57,7 @@ def get_table_from_wiki(wpage, in_table, columns=None, wsite="https://en.wikiped
     response = requests.get(url)
 
     # Parse data from the html into a beautifulsoup object
-    soup = BeautifulSoup(response.text, "html.parser")
+    soup = _soup(response.text)
 
     my_tables = soup.find_all("table", {"class": "wikitable"})
     for table in my_tables:
@@ -73,7 +78,7 @@ class FLOPS:
         response = requests.get("https://en.wikipedia.org/wiki/FLOPS")
 
         # Parse data from the html into a beautifulsoup object
-        soup = BeautifulSoup(response.text, "html.parser")
+        soup = _soup(response.text)
         my_tables = soup.find_all("table", {"class": "wikitable"})
         for table in my_tables:
             if "wikitable floatright" in str(table):

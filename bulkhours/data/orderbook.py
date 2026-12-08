@@ -11,21 +11,19 @@ ORDER_BOOK_CARD = "https://huggingface.co/datasets/guydegnol/psc-market-making"
 SYNTHETIC_SETTINGS = set(synthetic.Market.__dataclass_fields__)
 
 
-def get_encrypted_file(name, password, refresh=False, token=None):
+def get_encrypted_file(name, password, refresh=False):
     local = os.path.join(ORDER_BOOK_CACHE, name)
     if refresh or not os.path.exists(local):
         os.makedirs(os.path.dirname(local), exist_ok=True)
-        request = urllib.request.Request(f"{ORDER_BOOK_REPO}/{urllib.request.quote(name)}")
-        if token := token or os.environ.get("HF_TOKEN"):
-            request.add_header("Authorization", f"Bearer {token}")
-        with urllib.request.urlopen(request) as response, open(local + ".part", "wb") as partial:
+        url = f"{ORDER_BOOK_REPO}/{urllib.request.quote(name)}"
+        with urllib.request.urlopen(url) as response, open(local + ".part", "wb") as partial:
             partial.write(response.read())
         os.replace(local + ".part", local)
     return secure_load(local, password)
 
 
 def access(info):
-    return dict(password=info["password"], refresh=info.get("refresh", False), token=info.get("token"))
+    return dict(password=info["password"], refresh=info.get("refresh", False))
 
 
 @DataParser.register_dataset(

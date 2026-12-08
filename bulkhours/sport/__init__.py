@@ -1,9 +1,13 @@
 
 from .activity import Activity  # noqa
 from .activities import Activities  # noqa
-from .strava import *  # noqa
 from .athlete import Athlete  # noqa
-from .log_perf import *  # noqa
+
+try:
+    from .strava import *  # noqa
+    from .log_perf import *  # noqa
+except ImportError:  # google-api-python-client, scikit-learn, plotly: `pip install bulkhours[sport]`
+    pass
 
 
 def get_synthetic_biking_data(m=500):

@@ -1,6 +1,6 @@
 # Welcome to BulkHours, a Helper to tutorial cOURSes
 
-![](data/BulkHours.png)
+<img src="data/BulkHours.png" alt="BulkHours" width="160">
 
 ### 🛠️The aim of the package:
 - 🔗 Create a real-time interactivity between 🧑‍🎓students and 👨‍🏫teachers (through Jupyter notebooks),

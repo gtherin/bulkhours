@@ -53,24 +53,18 @@ def get_header_links(
     filename,
     licence=True,
     github=True,
-    sagemaker=True,
     kaggle=False,
     ovh=False,
     ovh_gpu=False,
     bk=False,
     bk_gpu=False,
     vstudio=True,
-    jupyter=True,
-    jupyter_server="http://jupyter.bulkhours.fr",
 ):
-    afilename = f"guydegnol/bulkhours/blob/main/{filename}"
+    afilename = f"gtherin/bulkhours/blob/main/{filename}"
     links = f"[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/{afilename}) "
 
     if github:
         links += f"[![GitHub](https://badgen.net/badge/icon/Open%20in%20Github?icon=github&label)](https://github.com/{afilename}) "
-
-    if sagemaker:
-        links += f"[![Open in AWS Studio](https://img.shields.io/static/v1?logo=amazonwebservices&label=&message=Open%20in%20AWS%20Studio&labelColor=2c2c32&color=ff9900&logoColor=ff9900)](https://studiolab.sagemaker.aws/import/github/{afilename}) "
 
     if vstudio:
         links += f"[![Open in Visual Studio Code](https://img.shields.io/static/v1?logo=visualstudiocode&label=&message=Open%20in%20Visual%20Studio&labelColor=2c2c32&color=007acc&logoColor=007acc)](https://vscode.dev/github/{afilename}) "
@@ -90,9 +84,6 @@ def get_header_links(
     if kaggle:
         links += f"[![Open In Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](https://kaggle.com/kernels/welcome?src=https://github.com/{afilename}) "
 
-    if jupyter:
-        links += f"[![Open In Jupyter](https://img.shields.io/static/v1?logo=jupyter&label=&message=Open%20in%20Jupyter&labelColor=636363&color=F37726&logoColor=F37726)]({jupyter_server}/notebooks/web/bulkhours/notebooks/{filename}) "
-
     if licence:
         links += f"[![CC-by-nc-sa license](https://badgen.net/badge/icon/CC%20by-nc-sa?label=Licence)](https://creativecommons.org/licenses/by-nc-sa/4.0) "
 
@@ -109,7 +100,7 @@ def build_readme(category=None, load_data=True, save_datasets=True, save_example
     examples = sorted(glob.glob(abspath("examples/*")))
 
     if save_examples:
-        with open(f"/home/guydegnol/projects/bulkhours/examples/README.md", "w") as ff:
+        with open(abspath("examples/README.md"), "w") as ff:
             ff.write("""Here is the list of the examples:\n\n""")
             for example in examples:
                 if ".ipynb" in example or ".md" in example:
@@ -120,9 +111,8 @@ def build_readme(category=None, load_data=True, save_datasets=True, save_example
                         line += get_header_links(filename, licence=False, github=False)
                     ff.write(line + "\n")
 
-        os.system(
-            f"cp -r /home/guydegnol/projects/bulkhours/data/README.md /home/guydegnol/projects/bulkhours.wiki/data.md"
-        )
+        if os.path.isdir(wiki := abspath("../bulkhours.wiki")):
+            os.system(f"cp -r {abspath('data/README.md')} {wiki}/data.md")
 
     from ..phyu.constants import Units
 

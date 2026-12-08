@@ -1,5 +1,4 @@
 import numpy as np
-import sklearn.linear_model
 import random
 from ..data.data_parser import DataParser
 
@@ -26,6 +25,7 @@ def gradient_descent(X, Y, learnRate=0.01, epochs=2000, reg=0):
 
 
 def main1():
+    import sklearn.linear_model, sklearn.model_selection, sklearn.preprocessing  # bulkhours[eco]
     cancerdf = DataParser.get_data_from_file("prostate.tsv").reset_index()
 
     trainCancer, testCancer = cancerdf[cancerdf.loc[:, "train"] == "T"], cancerdf[cancerdf.loc[:, "train"] == "F"]
@@ -82,6 +82,7 @@ def main2():
 
 
 def getLassoLambda(x, y):
+    import sklearn.linear_model, sklearn.model_selection, sklearn.preprocessing  # bulkhours[eco]
     bestMSE = 10e100
 
     alphaList = [l * 0.1 for l in range(1, 200)]
@@ -100,6 +101,7 @@ def getLassoLambda(x, y):
 
 
 def main3():
+    import sklearn.linear_model, sklearn.model_selection, sklearn.preprocessing  # bulkhours[eco]
     lassoLambda = getLassoLambda(X_train, Y_train)
 
     print(f"The ideal lambda for Lasso is {lassoLambda}")
@@ -112,6 +114,7 @@ def main3():
 
 
 def getParametersElasticNet(x, y):
+    import sklearn.linear_model, sklearn.model_selection, sklearn.preprocessing  # bulkhours[eco]
     bestMSE = 10e100
 
     regList = [l * 0.1 for l in range(1, 500)]
@@ -137,6 +140,7 @@ def getParametersElasticNet(x, y):
 
 
 def main4():
+    import sklearn.linear_model, sklearn.model_selection, sklearn.preprocessing  # bulkhours[eco]
     elasticWeights = getParametersElasticNet(X_train, Y_train)
 
     print(f"The ideal alpha for elastic net is {bestAlpha} and the best ratio is {bestRatio}")
