@@ -18,6 +18,7 @@ from .data import (
     DataParser,
 )  # noqa
 
+from .data.orderbook import init_session  # noqa
 from .core.gpt import ask_gpt  # noqa
 from .core.equals import is_equal  # noqa
 
