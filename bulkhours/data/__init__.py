@@ -16,6 +16,7 @@ from .statsdata import download_data  # noqa
 from .trading import merge_ob_data, get_ob_slice  # noqa
 from .text import get_sentiments, en2fr, en2icons  # noqa
 from .safe_loader import secure_load, secure_save  # noqa
+from .orderbook import get_order_book, get_order_book_manifest, get_order_book_stocks  # noqa
 
 
 def get_data(label, **kwargs):
