@@ -70,7 +70,7 @@ def get_header_links(
         links += f"[![GitHub](https://badgen.net/badge/icon/Open%20in%20Github?icon=github&label)](https://github.com/{afilename}) "
 
     if sagemaker:
-        links += f"[![Open in AWS Studio](https://studiolab.sagemaker.aws/studiolab.svg)](https://studiolab.sagemaker.aws/import/github/{afilename}) "
+        links += f"[![Open in AWS Studio](https://img.shields.io/static/v1?logo=amazonwebservices&label=&message=Open%20in%20AWS%20Studio&labelColor=2c2c32&color=ff9900&logoColor=ff9900)](https://studiolab.sagemaker.aws/import/github/{afilename}) "
 
     if vstudio:
         links += f"[![Open in Visual Studio Code](https://img.shields.io/static/v1?logo=visualstudiocode&label=&message=Open%20in%20Visual%20Studio&labelColor=2c2c32&color=007acc&logoColor=007acc)](https://vscode.dev/github/{afilename}) "
