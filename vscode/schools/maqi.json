@@ -1,0 +1,90 @@
+{
+  "id": "maqi",
+  "name": "MaQI",
+  "title": "MaQI",
+  "prefix": "maqi",
+  "accent": "#61b45c",
+  "stateName": "maqi",
+  "downloadUrl": "https://bulkhours.fr/bkfpage/vscode/",
+  "language": "fr",
+  "avatar": "https://git.maqi.ai.msct.fr/user/avatar/${user}/64",
+  "links": [
+    {
+      "label": "MaQI",
+      "url": "https://maqi.ai.msct.fr/",
+      "icon": "home"
+    },
+    {
+      "label": "Docs",
+      "url": "https://maqi.ai.msct.fr/handbook/getting-started/",
+      "icon": "book"
+    },
+    {
+      "label": "Directory",
+      "url": "https://git.maqi.ai.msct.fr/org/maqi/members",
+      "icon": "organization"
+    },
+    {
+      "label": "Slack",
+      "url": "https://app.slack.com/client/T0B6LP4SJTE/C0B7BDV9WPJ",
+      "icon": "comment-discussion"
+    },
+    {
+      "label": "Git",
+      "url": "https://git.maqi.ai.msct.fr",
+      "icon": "git-branch"
+    },
+    {
+      "label": "Moodle",
+      "url": "https://moodle.ip-paris.fr/my/courses.php",
+      "icon": "mortar-board"
+    }
+  ],
+  "connection": {
+    "keyFile": "/run/maqi/keys/${user}/llm.env",
+    "offer": {
+      "models": [
+        "fast",
+        "code",
+        "reasoning"
+      ],
+      "default_model": "fast",
+      "model_labels": {
+        "fast": "DeepSeek V4.1 Flash",
+        "code": "GLM 5.3",
+        "reasoning": "Kimi K3.1 Pro"
+      },
+      "model_prices": {
+        "fast": {
+          "in": 0.3,
+          "out": 1.2
+        },
+        "code": {
+          "in": 1.4,
+          "out": 4.4
+        },
+        "reasoning": {
+          "in": 2.0,
+          "out": 10.0
+        }
+      },
+      "currency": "EUR",
+      "agent": {
+        "id": "maqi",
+        "label": "MaQI Agent (dsh)",
+        "command": "/opt/maqi-agent/bin/dsh-acp",
+        "args": [
+          "--patch",
+          "${extensionPath}/media/agents/dsh-maqi-model.yml"
+        ]
+      }
+    },
+    "status": {
+      "command": "/opt/tljh/user/bin/python",
+      "args": [
+        "${extensionPath}/media/platform/maqi-status.py",
+        "${lang}"
+      ]
+    }
+  }
+}

@@ -1,0 +1,95 @@
+// Activation and the agent picker, against a stand-in `vscode`.
+import { mock, test } from "node:test";
+import assert from "node:assert/strict";
+
+const registered = { commands: [] as string[], views: [] as string[], editors: [] as string[], uri: 0 };
+const contexts: unknown[][] = [];
+const info: string[] = [];
+const settings: Record<string, unknown> = {};
+const updates: [string, unknown, boolean][] = [];
+let quickPick: (items: any[]) => any = () => undefined;
+const offered: any[][] = [];
+class EventEmitter { event = () => ({ dispose() {} }); fire() {} }
+class ThemeColor { id: string; constructor(id: string) { this.id = id; } }
+const bars: any[] = [];
+const disposable = { dispose() {} };
+let viewOptions: any;
+mock.module("vscode", {
+  namedExports: {
+    EventEmitter, ThemeColor, StatusBarAlignment: { Right: 2 },
+    window: {
+      createOutputChannel: () => ({ append() {}, dispose() {} }),
+      createStatusBarItem: () => { const b: any = { shown: false, show() { b.shown = true; }, hide() { b.shown = false; }, dispose() {} }; bars.push(b); return b; },
+      registerUriHandler: () => { registered.uri++; return disposable; },
+      registerWebviewViewProvider: (id: string, _p: unknown, o: any) => { registered.views.push(id); viewOptions = o; return disposable; },
+      registerCustomEditorProvider: (id: string) => { registered.editors.push(id); return disposable; },
+      showInformationMessage: async (m: string) => { info.push(m); },
+      showQuickPick: async (items: any[]) => { offered.push(items); return quickPick(items); },
+    },
+    env: { language: "en" },
+    commands: { registerCommand: (id: string) => { registered.commands.push(id); return disposable; },
+      executeCommand: async (...args: unknown[]) => { contexts.push(args); } },
+    workspace: {
+      getConfiguration: () => ({ get: (k: string) => settings[k], update: async (k: string, v: unknown, global: boolean) => { updates.push([k, v, global]); } }),
+    },
+  },
+});
+(globalThis as any).__SCHOOL__ = { id: "ipsa", name: "IPSA", accent: "#c8102e", signInUrl: "https://a", keyUrl: "https://b", creditsUrl: "https://c" };
+const { activate, pickAgent, deactivate, showMeter } = await import("../src/vscode/extension.ts");
+
+test("activation registers the panel, the sign-in link and its commands", () => {
+  const ctx: any = { subscriptions: [], secrets: {}, extension: { id: "bulkhours.bulkhours-ipsa", packageJSON: { version: "0.1.9" } },
+    globalState: { get: () => Date.now(), update: async () => {} } };      // checked today: no update look
+  activate(ctx);
+  deactivate();
+  assert.deepEqual(registered, {
+    commands: ["bulkhours.newChat", "bulkhours.signIn", "bulkhours.signInWithCode", "bulkhours.signOut", "bulkhours.pickAgent",
+      "bulkhours.history", "bulkhours.rename", "bulkhours.restart", "bulkhours.update", "bulkhours.dashboard",
+      "bulkhours.links", "bulkhours.askAbout"],
+    views: ["bulkhours.chat"], editors: ["bulkhours.render"], uri: 1,
+  });
+  assert.equal(ctx.subscriptions.length, 18);
+  assert.deepEqual(contexts[0], ["setContext", "bulkhours.hasLinks", false], "no links listed: no links button");
+  assert.equal(bars[0].command, "bulkhours.chat.focus", "the budget opens the panel");
+  assert.equal(viewOptions.webviewOptions.retainContextWhenHidden, true, "a hidden panel keeps its conversation");
+});
+
+const school = { id: "gateka", label: "Gateka", command: "dsh", args: [], env: {} };
+let cleared = 0;
+const chat = { newChat: () => { cleared++; } };
+
+test("the picker offers the school's agent and the student's own", async () => {
+  settings.extraAgents = [{ id: "opencode", label: "OpenCode", command: "opencode" }];
+  quickPick = (items) => items[1];
+  await pickAgent({ known: () => ({ agent: school }) as any }, chat);
+  assert.deepEqual(offered.at(-1)!.map((i: any) => [i.label, i.id]), [["Gateka", ""], ["OpenCode", "opencode"]]);
+  assert.deepEqual(updates.at(-1), ["agent", "opencode", true]);
+  assert.equal(cleared, 1);
+});
+
+test("closing the picker changes nothing", async () => {
+  quickPick = () => undefined;
+  const before = updates.length;
+  await pickAgent({ known: () => ({ agent: school }) as any }, chat);
+  assert.equal(updates.length, before);
+  assert.equal(cleared, 1);
+});
+
+test("with nothing to offer, the student is told how to get an agent", async () => {
+  settings.extraAgents = [];
+  await pickAgent({ known: () => undefined }, chat);
+  assert.deepEqual(info, ["Sign in first, or add agents in bulkhours.extraAgents."]);
+});
+
+
+test("the status bar shows the budget, amber from 80 %, red when spent, hidden when unknown", () => {
+  const b: any = { show() { b.shown = true; }, hide() { b.shown = false; } };
+  showMeter(b, { spent: 0.25, budget: 10, currency: "USD" }, "en");
+  assert.deepEqual([b.text, b.shown, b.backgroundColor], ["$(credit-card) $0.25 / $10", true, undefined]);
+  showMeter(b, { spent: 8, budget: 10, currency: "USD" }, "en");
+  assert.equal(b.backgroundColor.id, "statusBarItem.warningBackground");
+  showMeter(b, { spent: 10, budget: 10, currency: "USD" }, "en");
+  assert.equal(b.backgroundColor.id, "statusBarItem.errorBackground");
+  showMeter(b, undefined, "en");
+  assert.equal(b.shown, false);
+});

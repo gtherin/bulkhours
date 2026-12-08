@@ -1,0 +1,22 @@
+{
+  "view.assistant": "Assistant",
+  "command.newChat": "Nouvelle conversation",
+  "command.signIn": "Se connecter",
+  "command.signOut": "Se déconnecter",
+  "command.pickAgent": "Choisir l'agent",
+  "setting.agent": "L'agent des nouvelles conversations : vide pour celui de votre école, ou l'identifiant d'un agent de bulkhours.extraAgents.",
+  "setting.extraAgents": "Vos propres agents ACP : { id, label, command, args, env }. Les valeurs peuvent utiliser ${baseUrl}, ${apiKey}, ${model}, ${extensionPath}.",
+  "command.history": "Historique des conversations",
+  "command.rename": "Renommer cette conversation",
+  "command.restart": "Redémarrer l'assistant",
+  "command.update": "Mettre à jour l'extension",
+  "setting.imageModels": "Modèles qui reçoivent les images collées, par ex. [\"fast\"]. Vide : la liste de votre école (les modèles que son serveur déclare lire les images).",
+  "setting.stateDirectory": "Dossier de vos conversations, sessions et fichiers des agents (absolu ou sous ~). Vide : ~/.local/state/<nom de cette extension>, le dossier d'état XDG. Pris en compte après un rechargement de la fenêtre.",
+  "capability.untrusted": "L'assistant lance un agent qui lit, modifie et exécute les fichiers de ce dossier : il fonctionne dans un dossier auquel vous faites confiance.",
+  "command.dashboard": "Ouvrir un tableau de bord",
+  "command.askAbout": "Demander à l'assistant",
+  "command.links": "Liens de la plateforme",
+  "render.name": "Page rendue (HTML)",
+  "setting.marimo": "marimo à utiliser pour rendre les notebooks (un chemin). Vide : celui à côté de votre interpréteur Python par défaut, sinon celui du PATH.",
+  "command.signInWithCode": "Se connecter avec un code"
+}
