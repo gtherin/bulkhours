@@ -22,16 +22,31 @@ def to_lob(book, depth=5):
     return lob
 
 
-def plot_session(book, title=None, depth=5, window=5_000):
+def plot_session(book, title=None, depth=5, seconds=5, window=5_000):
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
     lob = to_lob(book, depth)
-    lob.index = pd.Index(lob.index / 3600, name="hours")
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 7), sharex=True, height_ratios=(2, 1))
-    OrderBook(hdata=lob).hplot(depth, ax=top)
-    top.set_ylabel(f"the {depth} best prices of each side (ticks)")
-    bottom.plot(lob.index, (lob["ask1"] - lob["bid1"]).rolling(window).mean(), color=BID, lw=0.8)
-    bottom.set(ylabel="spread (ticks)", xlabel="hours since the open")
-    if title:
-        top.set_title(title)
+    grid = lob.groupby((lob.index // seconds) * seconds / 3600).last()
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.7, 0.3], vertical_spacing=0.04)
+    for level in reversed(range(depth)):
+        for side, color in (("bid", colors.green), ("ask", colors.red)):
+            fig.add_trace(go.Scattergl(x=grid.index, y=grid[f"{side}{level + 1}"], mode="lines", line=dict(color=color, width=1),
+                                       opacity=0.6 ** level, name=f"{side} {level + 1}", legendgroup=side, showlegend=level == 0,
+                                       customdata=grid[f"{side}{level + 1}_vol"], hovertemplate="%{y:.0f} ticks, %{customdata:.0f} shares"), row=1, col=1)
+    for sign, label, color in ((1, "buy trades", "#FF5733"), (-1, "sell trades", colors.blue)):
+        trades = lob[lob["trade_side"] == sign]
+        fig.add_trace(go.Scattergl(x=trades.index / 3600, y=trades["trade"], mode="markers", marker=dict(color=color, size=3, opacity=0.5),
+                                   name=label, customdata=trades["trade_vol"], hovertemplate="%{y:.0f} ticks, %{customdata:.0f} shares"), row=1, col=1)
+    spread = (lob["ask1"] - lob["bid1"]).rolling(window).mean()
+    spread = spread.groupby((spread.index // seconds) * seconds / 3600).last()
+    fig.add_trace(go.Scattergl(x=spread.index, y=spread, mode="lines", line=dict(color=colors.blue, width=1), name="spread", showlegend=False,
+                               hovertemplate="%{y:.1f} ticks"), row=2, col=1)
+    fig.update_yaxes(title_text=f"the {depth} best prices of each side (ticks)", row=1, col=1)
+    fig.update_yaxes(title_text="spread (ticks)", row=2, col=1)
+    fig.update_xaxes(title_text="hours since the open", row=2, col=1)
+    fig.update_layout(title=title, template="plotly_white", height=650, hovermode="x unified", legend=dict(orientation="h", y=1.06),
+                      margin=dict(l=60, r=20, t=70, b=50))
     return fig
 
 
