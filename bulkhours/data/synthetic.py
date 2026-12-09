@@ -26,8 +26,8 @@ class Market:
 
 MARKETS = {
     "random walk": Market(),
-    "trend": Market(rho=0.4),
-    "mean reversion": Market(rho=-0.4),
+    "trend": Market(rho=0.4, mu=0.05),
+    "mean reversion": Market(rho=-0.4, kappa=np.log(2) / 600),
     "informed flow": Market(xi=6.0),
     "clock": Market(clock=1.0),
     "runs": Market(stay=0.8),
