@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 
 from ..core import colors
+from .lob import OrderBook
 
 BID, ASK, INK, MUTED = colors.blue, colors.red, colors.purple, "0.55"
 
@@ -21,13 +22,14 @@ def to_lob(book, depth=5):
     return lob
 
 
-def plot_session(book, title=None, window=5_000):
-    hours = book["t_us"] / 3.6e9
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 6), sharex=True)
-    top.plot(hours, (book["bid_px_00"] + book["ask_px_00"]) / 2, color=INK, lw=0.6)
-    top.set_ylabel("mid (ticks)")
-    bottom.plot(hours, (book["ask_px_00"] - book["bid_px_00"]).rolling(window).mean(), color=BID, lw=0.8)
-    bottom.set(ylabel=f"spread (ticks, mean of {window:,} events)", xlabel="hours since the open")
+def plot_session(book, title=None, depth=5, window=5_000):
+    lob = to_lob(book, depth)
+    lob.index = pd.Index(lob.index / 3600, name="hours")
+    fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 7), sharex=True, height_ratios=(2, 1))
+    OrderBook(hdata=lob).hplot(depth, ax=top)
+    top.set_ylabel(f"the {depth} best prices of each side (ticks)")
+    bottom.plot(lob.index, (lob["ask1"] - lob["bid1"]).rolling(window).mean(), color=BID, lw=0.8)
+    bottom.set(ylabel="spread (ticks)", xlabel="hours since the open")
     if title:
         top.set_title(title)
     return fig

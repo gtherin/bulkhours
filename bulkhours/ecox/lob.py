@@ -323,7 +323,8 @@ class OrderBook:
 
     def hplot(self, depth=5, ax=None, alpha=0.6) -> None:
         # 5. Create a matplotlib plot
-        fig, ax = plt.subplots()
+        if ax is None:
+            fig, ax = plt.subplots()
         # 6. Loop over all layers
         for l in range(depth):
             # 7. Plot the bid value for the layer l+1
