@@ -94,7 +94,7 @@ def fill_curve(book, session=None):
 
 
 def market_quantities(book, minimum=30):
-    """Measured on one day: half_spread (ticks), sigma (ticks per √second), rate A (per second), decay k (per tick)."""
+    """Measured on one day: half_spread (ticks), sigma (ticks per √second), A (per second), k (per tick)."""
     session = book["t_us"].max() / 1e6
     seconds = np.arange(int(session) + 1)
     row = np.maximum(np.searchsorted(book["t_us"].to_numpy() / 1e6, seconds, side="right") - 1, 0)
@@ -103,14 +103,14 @@ def market_quantities(book, minimum=30):
     curve = fill_curve(book, session)
     fitted = curve[(curve.index >= half_spread) & (curve * 2 * session >= minimum)]
     slope, intercept = np.polyfit(fitted.index, np.log(fitted), 1)
-    return pd.Series({"half_spread": half_spread, "sigma": mid.diff().std(), "rate": np.exp(intercept), "decay": -slope,
+    return pd.Series({"half_spread": half_spread, "sigma": mid.diff().std(), "A": np.exp(intercept), "k": -slope,
                       "orders_per_second": curve.iloc[0] * 2, "session": session})
 
 
 def plot_quantities(book, skew=0.1, inventory=20, minutes=60, title="The quantities of the model, measured on this day"):
     """One loaded day on one picture: prices at one instant, the fill curve and its fit, the mid and an inventory through time."""
     measured = market_quantities(book)
-    half_spread, sigma, rate, decay = measured[["half_spread", "sigma", "rate", "decay"]]
+    half_spread, sigma, rate, decay = measured[["half_spread", "sigma", "A", "k"]]
     best = 1 / decay
     bid, ask = best + skew * inventory, best - skew * inventory
     fig, axes = plt.subplots(1, 3, figsize=(17, 5), gridspec_kw={"width_ratios": [1.15, 1, 1.25]})
