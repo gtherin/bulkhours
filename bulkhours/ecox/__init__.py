@@ -9,7 +9,7 @@ from .blockchain import BlockChain  # noqa
 from .weather_data import get_wheather_data  # noqa
 
 from .lob import OrderBook  # noqa
-from .microstructure import to_lob, plot_session, plot_quantities, market_orders, fill_curve, market_quantities, symmetric_quotes, plot_symmetric_quotes, skewed_quotes, plot_quotes  # noqa
+from .microstructure import to_lob, plot_session, animate_book, plot_quantities, market_orders, fill_curve, market_quantities, symmetric_quotes, plot_symmetric_quotes, skewed_quotes, plot_quotes  # noqa
 from .market import Market  # noqa
 from . import agents  # noqa
 from .agents import generate_random_walks  # noqa

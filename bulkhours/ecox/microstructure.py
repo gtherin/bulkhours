@@ -35,6 +35,27 @@ def plot_session(book, title=None, depth=5, window=5_000):
     return fig
 
 
+def animate_book(book, depth=5, frames=60, interval=150, title="The book, {seconds:,.1f} s after the open"):
+    from matplotlib.animation import FuncAnimation
+    from . import plot_ob_bars
+
+    lob = OrderBook(hdata=to_lob(book, depth))
+    steps = np.linspace(0, len(lob.hdata) - 1, frames).astype(int)
+    prices = lob.hdata[[f"{side}{level + 1}" for side in ("bid", "ask") for level in range(depth)]].iloc[steps]
+    sizes = lob.hdata[[f"{side}{level + 1}_vol" for side in ("bid", "ask") for level in range(depth)]].iloc[steps]
+    xlim, ylim = (prices.min().min() - 3, prices.max().max() + 3), (0, sizes.quantile(0.98).max() * 1.1)
+    fig, ax = plt.subplots(figsize=(9, 3.5), dpi=70)
+    fig.subplots_adjust(bottom=0.17)
+
+    def draw(frame):
+        plot_ob_bars(ax, lob.get_ob_slice(iloc=steps[frame], depth=depth), title=title.format(seconds=lob.hdata.index[steps[frame]]), xlim=xlim, ylim=ylim)
+        ax.set(xlabel="price (ticks)", ylabel="shares displayed")
+
+    html = FuncAnimation(fig, draw, frames=frames, interval=interval).to_jshtml(default_mode="loop")
+    plt.close(fig)
+    return html
+
+
 def market_orders(book, gap=1e-3):
     """Trade prints of one side less than `gap` seconds apart, as one order; reach = distance of its worst price from the mid before it."""
     prints = book[(book["action"] == "T") & book["side"].isin(["A", "B"])]
