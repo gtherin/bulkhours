@@ -25,7 +25,6 @@ class Market:
 
 
 MARKETS = {
-    "static": Market(sigma=0.0),
     "random walk": Market(),
     "trend": Market(rho=0.4),
     "mean reversion": Market(rho=-0.4),

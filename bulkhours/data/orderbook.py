@@ -108,7 +108,7 @@ def get_synthetic_order_book(self):
 
 @DataParser.register_dataset(
     label="micro.markets",
-    summary="Settings of the nine synthetic markets",
+    summary="Settings of the synthetic markets",
     category="Economics",
     ref_site=ORDER_BOOK_CARD,
     enrich_data="https://github.com/gtherin/bulkhours/blob/main/bulkhours/data/synthetic.py",
