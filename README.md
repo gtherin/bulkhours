@@ -9,6 +9,7 @@
 - 🤖 Automatic evaluation of students,
 - 👨‍💻 Tools to develop in C/C++/CUDA within a jupyter notebook environement (with a python kernel),
 - 🧠 Simple Interfaces with new machine learning trends packages🤗.
+- 💬 A coding assistant in VS Code, paid from the school's credits: [install the extension](docs/recipes/install-vscode-extension.md).
 
 ### 📚 **Documentation (with practical examples) is available here [wiki](https://github.com/gtherin/bulkhours/wiki) (📧 [contact](mailto:contact@bulkhours.fr))**.
 [With great feed-backs 🚀🏆🎯 from users](https://github.com/gtherin/bulkhours/wiki/feedbacks), there is an on-going effort to industrialize the package.

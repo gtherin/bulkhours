@@ -9,6 +9,8 @@ The extension is an [Agent Client Protocol](https://agentclientprotocol.com)
 student's machine; by default the DeepSeek harness (`dsh --profile acp`), with
 models reached only through the school's LiteLLM proxy.
 
+To install it, see [the recipe](../docs/recipes/install-vscode-extension.md).
+
 ## One codebase, one extension per school
 
 A school is a small file in `schools/<id>.json`: its name, colour, sign-in

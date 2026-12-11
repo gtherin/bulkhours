@@ -18,8 +18,8 @@ votre code, `nvcc` et la carte graphique.
 3. Dans le terminal de cette fenêtre, installez l'extension :
 
    ```bash
-   curl -LO https://bulkhours.fr/bkfpage/vscode/bulkhours-ipsa-0.1.0.vsix
-   code --install-extension bulkhours-ipsa-0.1.0.vsix
+   curl -LO https://bulkhours.fr/bkfpage/vscode/ipsa.vsix
+   code --install-extension ipsa.vsix
    ```
 
 4. Ouvrez le dossier du cours, puis le panneau **BulkHours IPSA** dans la
