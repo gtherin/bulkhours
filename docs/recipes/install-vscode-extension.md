@@ -10,8 +10,8 @@ It is not on the Marketplace yet: you install a `.vsix` file. Ten minutes, once.
 
 | | |
 |---|---|
-| VS Code | 1.95 or later (`code --version`) |
-| Node.js | 24.9 or later (`node --version`); the assistant is started with `npx` |
+| An editor | [Visual Studio Code](https://code.visualstudio.com/download) 1.95 or later (`code --version`). The same file installs in [VSCodium](https://vscodium.com/) and [Cursor](https://cursor.com/), and the sign-in recognises them |
+| Node.js | [Node.js](https://nodejs.org/en/download) 24.9 or later (`node --version`); the assistant is started with `npx` |
 | An account | on [bulkhours.fr](https://bulkhours.fr), enrolled in a course that gives credits |
 
 On macOS, if the `code` command is unknown: in VS Code press `F1` and run
