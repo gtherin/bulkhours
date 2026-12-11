@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import io
 import json
 import os
 import queue
@@ -8,7 +7,6 @@ import re
 import subprocess
 import time
 import unicodedata
-import wave
 from pathlib import Path
 
 import sounddevice as sd
@@ -177,34 +175,10 @@ def interpret_with_openai(graph, text, fallback_distance_cm):
     return action, distance, parsed
 
 
-def transcribe_pcm16_with_openai(pcm_bytes, sample_rate, model_name="gpt-4o-mini-transcribe", language="fr"):
-    from openai import OpenAI
-
-    if not pcm_bytes:
-        return ""
-
-    wav_buf = io.BytesIO()
-    with wave.open(wav_buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)  # int16
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm_bytes)
-    wav_buf.seek(0)
-    wav_buf.name = "command.wav"
-
-    client = OpenAI()
-    transcript = client.audio.transcriptions.create(
-        model=model_name,
-        file=wav_buf,
-        language=language,
-    )
-    return (getattr(transcript, "text", "") or "").strip()
-
-
 def build_openai_tool_llm(model_name, temperature):
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_core.tools import tool
-    from langchain_openai import ChatOpenAI
+    from langgraph_interpreter import chat_model
 
     @tool
     def avance_cm_tool(distance_cm: float):
@@ -237,7 +211,7 @@ def build_openai_tool_llm(model_name, temperature):
         return f"play_song {song_index}"
 
     tools = [avance_cm_tool, turn_right_cm_tool, reverse_cm_tool, stop_tool, route_tool, play_song_tool]
-    llm = ChatOpenAI(model=model_name, temperature=temperature).bind_tools(tools, tool_choice="required")
+    llm = chat_model(model_name, temperature).bind_tools(tools, tool_choice="required")
 
     system_prompt = (
         "You are a command-routing agent for PiCar-X. "
@@ -301,12 +275,12 @@ def main():
     parser.add_argument(
         "--openai-trigger-word",
         default="picard",
-        help="If this wake word is heard, force OpenAI/LangGraph interpretation",
+        help="If this wake word is heard, force the model (LangGraph) interpretation",
     )
     parser.add_argument(
         "--print-openai-params",
         action="store_true",
-        help="Print OpenAI interpreted action/parameters for each processed command",
+        help="Print the model's interpreted action/parameters for each processed command",
     )
     parser.add_argument("--default-distance-cm", type=float, default=10.0, help="Fallback distance when ASR misses the number")
     parser.add_argument(
@@ -318,15 +292,16 @@ def main():
     parser.add_argument(
         "--prompt-file",
         default=str(Path(__file__).with_name("langgraph_prompt.md")),
-        help="System prompt file for OpenAI interpreter mode",
+        help="System prompt file for the model interpreter mode",
     )
-    parser.add_argument("--openai-model", default="gpt-4o-mini", help="OpenAI model for interpreter mode")
+    parser.add_argument("--openai-model", default="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                        help="Nebius model for interpreter mode (the flag keeps its old name)")
     parser.add_argument("--openai-temperature", type=float, default=0.0, help="OpenAI temperature")
     parser.add_argument(
         "--openai-mode",
         choices=["json", "tools"],
         default="tools",
-        help="OpenAI interpreter mode: JSON parser graph or direct LangChain tool-calls",
+        help="Model interpreter mode: JSON parser graph or direct LangChain tool-calls",
     )
     args = parser.parse_args()
 
@@ -351,8 +326,8 @@ def main():
     openai_tool_invoke = None
 
     if args.interpreter == "openai":
-        if not os.getenv("OPENAI_API_KEY"):
-            raise EnvironmentError("OPENAI_API_KEY is missing. Export your token or use --interpreter local.")
+        if not os.getenv("NEBIUS_API_KEY"):
+            raise EnvironmentError("NEBIUS_API_KEY is missing. Export your token or use --interpreter local.")
         if args.openai_mode == "json":
             from langgraph_interpreter import build_graph, load_system_prompt
 
@@ -453,8 +428,8 @@ def main():
                         )
 
                         if use_openai_for_this_cmd:
-                            if not os.getenv("OPENAI_API_KEY"):
-                                print("OPENAI_API_KEY missing: cannot use OpenAI for trigger word.")
+                            if not os.getenv("NEBIUS_API_KEY"):
+                                print("NEBIUS_API_KEY missing: cannot use the model for trigger word.")
                                 action, distance_cm = "none", None
                             else:
                                 # Lazy init for trigger-word mode when default interpreter is local.
@@ -510,7 +485,7 @@ def main():
                                             action = "stop"
                                             distance_cm = None
                                 except Exception as exc:
-                                    print(f"OpenAI tool interpreter error: {exc}")
+                                    print(f"Tool interpreter error: {exc}")
                                     action, distance_cm = "none", None
                             else:
                                 try:
@@ -521,7 +496,7 @@ def main():
                                     )
                                     print(f"LLM: {json.dumps(parsed_json, ensure_ascii=False)}")
                                 except Exception as exc:
-                                    print(f"OpenAI interpreter error: {exc}")
+                                    print(f"Interpreter error: {exc}")
                                     action, distance_cm = "none", None
 
                             if args.print_openai_params:

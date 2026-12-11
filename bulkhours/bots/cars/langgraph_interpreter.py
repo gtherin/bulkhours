@@ -8,6 +8,19 @@ from typing import TypedDict
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 
+# The model runs on Nebius AI Studio (EU), through its OpenAI-compatible API —
+# owner 2026-12-11: « move the openai agents to nebius too », « yes for the
+# robot car ». ONE place for the endpoint, the key and the default model:
+# voice_control imports `chat_model` from here.
+NEBIUS_BASE_URL = "https://api.studio.nebius.com/v1"
+KEY_ENV = "NEBIUS_API_KEY"
+DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+
+
+def chat_model(model_name: str, temperature: float) -> ChatOpenAI:
+    return ChatOpenAI(model=model_name, temperature=temperature,
+                      base_url=NEBIUS_BASE_URL, api_key=os.environ.get(KEY_ENV, ""))
+
 
 class InterpreterState(TypedDict):
     user_text: str
@@ -19,7 +32,7 @@ def load_system_prompt(prompt_path: Path) -> str:
 
 
 def build_graph(model_name: str, temperature: float, system_prompt: str):
-    llm = ChatOpenAI(model=model_name, temperature=temperature)
+    llm = chat_model(model_name, temperature)
 
     def interpret(state: InterpreterState) -> InterpreterState:
         user_text = state["user_text"]
@@ -54,12 +67,12 @@ def main():
         default=str(Path(__file__).with_name("langgraph_prompt.md")),
         help="Path to system prompt instructions",
     )
-    parser.add_argument("--model", default="gpt-4o-mini", help="OpenAI model name")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Nebius model name")
     parser.add_argument("--temperature", type=float, default=0.0)
     args = parser.parse_args()
 
-    if not os.getenv("OPENAI_API_KEY"):
-        raise EnvironmentError("OPENAI_API_KEY is missing. Export your ChatGPT/OpenAI token first.")
+    if not os.getenv(KEY_ENV):
+        raise EnvironmentError(f"{KEY_ENV} is missing. Export your Nebius AI Studio token first.")
 
     prompt_path = Path(args.prompt_file)
     if not prompt_path.exists():
