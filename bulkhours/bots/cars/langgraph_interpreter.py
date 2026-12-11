@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 # voice_control imports `chat_model` from here.
 NEBIUS_BASE_URL = "https://api.studio.nebius.com/v1"
 KEY_ENV = "NEBIUS_API_KEY"
-DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
 
 
 def chat_model(model_name: str, temperature: float) -> ChatOpenAI:

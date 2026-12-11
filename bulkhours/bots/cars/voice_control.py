@@ -294,7 +294,7 @@ def main():
         default=str(Path(__file__).with_name("langgraph_prompt.md")),
         help="System prompt file for the model interpreter mode",
     )
-    parser.add_argument("--openai-model", default="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    parser.add_argument("--openai-model", default="deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
                         help="Nebius model for interpreter mode (the flag keeps its old name)")
     parser.add_argument("--openai-temperature", type=float, default=0.0, help="OpenAI temperature")
     parser.add_argument(
