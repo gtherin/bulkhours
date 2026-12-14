@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Gateka's mark (schools/gateka-tile.svg) in one colour for VS Code's
+       activity bar: the G in the assistant's speech bubble. -->
+  <path d="M16 5h32c6.6 0 12 5.4 12 12v24c0 6.6-5.4 12-12 12H26l-13 9 2-9.4C9.2 51.5 4 46.8 4 41V17C4 10.4 9.4 5 16 5Z"
+        fill="none" stroke="currentColor" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M41.5 20.5c-2.6-2.6-6-4-9.6-4C24.7 16.5 19 22.3 19 29.5S24.7 42.5 31.9 42.5c3.5 0 6.6-1.3 9.1-3.4V30.5H33"
+        fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>

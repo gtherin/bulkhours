@@ -172,6 +172,8 @@ select.pill option { color: var(--vscode-dropdown-foreground); background: var(-
 .ring circle { fill: none; stroke-width: 2.5; }
 .ring .track { stroke: var(--line); }
 .ring .used { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray .4s var(--ease); }
+#budget[data-level="warn"] .ring .used { stroke: var(--vscode-editorWarning-foreground); }
+#budget[data-level="over"] .ring .used { stroke: var(--vscode-errorForeground); }
 #context[data-level="warn"] .ring .used { stroke: var(--vscode-editorWarning-foreground); }
 button.link { font: inherit; background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }
 button.link:hover:not(:disabled) { color: var(--vscode-textLink-foreground); }

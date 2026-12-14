@@ -536,7 +536,7 @@ function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, l
 <div id="thumbs" hidden></div><textarea id="input" rows="1"></textarea>
 <div class="tools"><select id="model" class="pill"></select>
 <span class="spacer"></span><button type="button" id="mic" class="icon" hidden></button><button type="submit" id="go"></button></div></form>
-<div id="meters" class="meters" hidden><span id="budget" class="m" hidden></span>
+<div id="meters" class="meters" hidden><span id="budget" class="m" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6"/></svg><span class="txt"></span></span>
 <span id="context" class="m"><svg class="ring" viewBox="0 0 16 16" aria-hidden="true" hidden><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6"/></svg><span class="txt"></span></span>
 <span class="spacer"></span><button type="button" id="compact" class="link"></button><button type="button" id="clear" class="link"></button></div>
 <script nonce="${nonce}" src="${md}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;

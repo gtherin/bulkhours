@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The credit shows the same small ring as the context counter, yellow from 80 % spent, red when over.
+
+## 0.1.47 — 2026-12-14
+
+- Gateka: its own icon, Gateka's G in a coral speech bubble (schools/gateka-tile.svg), and the same G in one colour in the activity bar (schools/gateka.svg); it carried BulkHours' B. (Gateka only.)
+
 ## 0.1.46 — 2026-11-13
 
 - MaQI: the frontier tier (Kimi K3) is gone from the menu, as from MaQI's proxy; reasoning (Kimi K3.1 Pro) scores far higher for less.

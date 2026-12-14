@@ -74,7 +74,10 @@
       const pct = s.credits.budget > 0 ? Math.min(100, 100 * s.credits.spent / s.credits.budget) : 100;
       budget.dataset.level = line.dataset.level = level(s.credits.spent, s.credits.budget);
       line.querySelector(".fill").style.width = `${pct}%`;
-      budget.textContent = `${money(s.credits.spent, s.credits.currency)} / ${money(s.credits.budget, s.credits.currency)}`;
+      budget.querySelector(".txt").textContent = `${money(s.credits.spent, s.credits.currency)} / ${money(s.credits.budget, s.credits.currency)}`;
+      const used = budget.querySelector(".ring .used");
+      used.setAttribute("stroke-dasharray", `${(pct / 100 * 37.7).toFixed(1)} 37.7`);
+      used.style.visibility = pct > 0 ? "" : "hidden";          // a round cap would show a dot at zero
     }
     const u = s.usage;
     context.querySelector(".txt").textContent = u ? `${tokens(u.used)} / ${tokens(u.size)}` : "";
