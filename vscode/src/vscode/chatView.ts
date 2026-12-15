@@ -30,6 +30,8 @@ type Credits = { spent: number; budget: number; currency: "USD" | "EUR" };
 // LiteLLM writes spend in batches (about a minute, measured 2026-11-10): the
 // meter is read after a turn, then once more when the batch has landed.
 const SPEND_LANDS_MS = 75_000;
+const KEY_RETRY_MS = 30_000;
+const KEY_RETRIES = 20;
 // An agent idle this long is stopped to free its memory (265 MB for dsh, about
 // 500 MB for Claude Code, measured 2026-11-10; a shared GPU machine holds one
 // per student) - only when it saves its sessions and can resume them.
@@ -60,6 +62,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   private readonly meter: (c: Credits | undefined) => void;
   private credits: Credits | undefined;
   private spendTimer: ReturnType<typeof setTimeout> | undefined;
+  private keyTimer: ReturnType<typeof setTimeout> | undefined;
   readonly idleMs: number;
   // The variant's state folder (stateRoot): conversations and agent files.
   readonly stateDir: string;
@@ -100,6 +103,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   // VS Code closing: no agent process outlives the editor.
   dispose(): void {
     clearTimeout(this.spendTimer);
+    clearTimeout(this.keyTimer);
     this.tabs.forEach((t) => t.dispose());
   }
 
@@ -223,10 +227,19 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   // The key lives in memory only, so after a window reload the menu would
   // know no school model until the first message. Fetch it as the panel
-  // opens; a failure here is shown at the first message, not now.
-  private async warmKey(): Promise<void> {
+  // opens; a failure (the key server or its proxy briefly down) is tried
+  // again every 30 s for 10 minutes, so the school models come back alone.
+  private async warmKey(attempt = 0): Promise<void> {
     if (this.creds.known() || !(await this.creds.signedIn())) return;
-    try { await this.creds.currentKey(); } catch { return; }
+    try {
+      await this.creds.currentKey();
+    } catch {
+      if (attempt >= KEY_RETRIES) return;
+      clearTimeout(this.keyTimer);
+      this.keyTimer = setTimeout(() => void this.warmKey(attempt + 1), KEY_RETRY_MS);
+      this.keyTimer.unref?.();
+      return;
+    }
     await this.render();
   }
 
