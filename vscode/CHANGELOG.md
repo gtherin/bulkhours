@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.48 — 2026-12-15
 
+- The school models come back by themselves after an outage: when the key cannot be fetched as the panel opens, it is tried again every 30 s for 10 minutes.
 - The credit shows the same small ring as the context counter, yellow from 80 % spent, red when over.
 
 ## 0.1.47 — 2026-12-14
