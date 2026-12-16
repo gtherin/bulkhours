@@ -23,6 +23,9 @@ export type Key = {
   modelVision: string[];
   // How the school shows money (amounts stay LiteLLM's): dollars or euros.
   currency: "USD" | "EUR";
+  // The LiteLLM team the key spends in (a school's key server: "course:81").
+  // Optional: a platform's key file does not say.
+  team?: string;
 };
 
 const RENEW_BEFORE_MS = 10 * 60 * 1000;
@@ -34,12 +37,22 @@ export function parseKeyReply(raw: unknown): Key {
   const apiKey = typeof o.key === "string" && o.key ? o.key : fail(`"key" missing`);
   const baseUrl = https(o, "base_url", fail, "https");
   const expiresAt = date(o, "expires_at", fail);
-  return { apiKey, baseUrl, expiresAt, ...parseOffer(o, fail) };
+  const team = typeof o.team === "string" && o.team ? { team: o.team } : {};
+  return { apiKey, baseUrl, expiresAt, ...parseOffer(o, fail), ...team };
 }
 
 // What goes with a key: the models, the agent, how money shows. From the key
 // server's reply, or from a variant's config file (connection.offer).
 export type Offer = Omit<Key, "apiKey" | "baseUrl" | "expiresAt">;
+
+// A key the budget meter proves useless: it spends in another team than the
+// one the key server now charges (the person moved course), or its team's
+// budget is spent - the proxy refuses it, while a new key may carry a cap
+// raised since, or the key server's own plain "no credits left".
+export function outdatedBy(key: Key, credits: { spent: number; budget: number; team?: string }): boolean {
+  if (credits.team && key.team && credits.team !== key.team) return true;
+  return credits.spent >= credits.budget;
+}
 
 export function parseOffer(o: Record<string, unknown>, fail: Fail): Offer {
   const models = names(o, "models", fail);

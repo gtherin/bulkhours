@@ -124,6 +124,23 @@ test("the panel's budget is read with the sign-in, for this school", async () =>
   assert.deepEqual(seen, ["https://bh.fr/api/workbench/credits?school=ipsa Bearer tok"]);
 });
 
+test("a key from another course, or with its budget spent, is dropped: the next turn renews it", async () => {
+  for (const [credits, renewed] of [
+    [{ spent: 0, budget: 40, unit: "EUR", team: "course:81" }, true],     // moved to another course
+    [{ spent: 20.35, budget: 20, unit: "EUR", team: "course:78" }, true], // spent: the proxy refuses it
+    [{ spent: 1, budget: 20, unit: "EUR", team: "course:78" }, false],    // fine: kept
+    [{ spent: 1, budget: 20, unit: "EUR" }, false],                       // an older key server
+  ] as const) {
+    const s = setup({ status: 200, body: { ...reply(720), team: "course:78" } });
+    await signIn(s.c);
+    const answer = globalThis.fetch;
+    globalThis.fetch = (async () => ({ status: 200, json: async () => credits })) as any;
+    assert.equal((await s.c.credits())?.budget, credits.budget);
+    globalThis.fetch = answer;
+    assert.equal((await s.c.currentKey()).renewed, renewed, JSON.stringify(credits));
+  }
+});
+
 test("a budget that cannot be read is simply not shown, never an error", async () => {
   const s = setup({ status: 200, body: reply(720) });
   assert.equal(await s.c.credits(), undefined);                      // not signed in

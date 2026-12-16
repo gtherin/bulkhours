@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { keyFailure, pastedPass, signInToken, wayBack } from "../core/choices.ts";
 import { Said, t, type Lang } from "../core/i18n.ts";
-import { needsRenewal, parseKeyReply, type Key } from "../core/keys.ts";
+import { needsRenewal, outdatedBy, parseKeyReply, type Key } from "../core/keys.ts";
 import type { School } from "../core/school.ts";
 
 const TOKEN = "bulkhours.token";
@@ -117,8 +117,17 @@ export class Credentials implements KeySource {
   }
 
   // This student's spend against their budget, as the key server reads it
-  // from LiteLLM. Optional: a meter that cannot be read is not shown.
+  // from LiteLLM. Optional: a meter that cannot be read is not shown. A key
+  // the reading proves useless is dropped: the next turn asks for a new one
+  // (2026-12-16: a course:78 key spent 20/20 kept failing every turn while
+  // the meter read the new course, 0/40).
   async credits(): Promise<Credits | undefined> {
+    const c = await this.readCredits();
+    if (c && this.key && outdatedBy(this.key, c)) this.key = undefined;
+    return c && { spent: c.spent, budget: c.budget, currency: c.currency };
+  }
+
+  private async readCredits(): Promise<(Credits & { team?: string }) | undefined> {
     const token = await this.secrets.get(TOKEN);
     if (!token) return undefined;
     try {
@@ -126,9 +135,10 @@ export class Credentials implements KeySource {
       url.searchParams.set("school", this.school.id);
       const r = await fetch(url.toString(), { headers: { authorization: `Bearer ${token}` } });
       if (r.status !== 200) return undefined;
-      const o = await r.json() as { spent?: unknown; budget?: unknown; unit?: unknown };
+      const o = await r.json() as { spent?: unknown; budget?: unknown; unit?: unknown; team?: unknown };
       return typeof o.spent === "number" && typeof o.budget === "number"
-        ? { spent: o.spent, budget: o.budget, currency: o.unit === "EUR" ? "EUR" : "USD" } : undefined;
+        ? { spent: o.spent, budget: o.budget, currency: o.unit === "EUR" ? "EUR" : "USD",
+            ...(typeof o.team === "string" ? { team: o.team } : {}) } : undefined;
     } catch {
       return undefined;
     }

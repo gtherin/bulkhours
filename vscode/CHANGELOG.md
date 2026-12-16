@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.49 — 2026-12-16
+
+- The budget meter shows what the proxy enforces: the spend and the cap of your membership in the course the key spends in (the key server now names it).
+- A key the meter proves useless is renewed at the next message: when you moved to another course, or when its budget is spent (a cap raised since then applies; otherwise « no credits left » is said plainly, not the proxy's 422).
+
 ## 0.1.48 — 2026-12-15
 
 - The school models come back by themselves after an outage: when the key cannot be fetched as the panel opens, it is tried again every 30 s for 10 minutes.

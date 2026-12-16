@@ -23,6 +23,11 @@ test("a key reply is read once, where it enters, agent and models included", () 
   });
 });
 
+test("the key's team is kept when the key server names it", () => {
+  assert.equal(parseKeyReply({ ...reply, team: "course:81" }).team, "course:81");
+  assert.equal("team" in parseKeyReply(reply), false);
+});
+
 test("model names are kept for offered models only, and are optional", () => {
   const k = parseKeyReply({ ...reply, model_labels: { fast: "DeepSeek V4.1 Flash", other: "x", code: 3 } });
   assert.deepEqual(k.modelLabels, { fast: "DeepSeek V4.1 Flash" });
