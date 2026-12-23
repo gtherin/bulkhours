@@ -9,7 +9,7 @@ import { decide, defaults, filesOf, type Action, type Grant, type Permissions, t
 import { Changes } from "../core/changes.ts";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
@@ -52,6 +52,9 @@ export interface TabHost {
   turnTick(): void;
   turnEnded(): void;
 }
+
+// The dashboard every conversation begins from.
+export const starterOf = (ctx: vscode.ExtensionContext): string => join(ctx.extensionPath, "media", "dashboard");
 
 // What may go into a prompt from a paste: pictures, nothing else.
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -183,6 +186,9 @@ export class Tab {
     this.changes = new Changes();
     this.tookBack = "";
   }
+
+  // Its name, claimed now if it has not spoken yet.
+  claimName(): string { return (this.name ||= this.host.store.reserve(basename(this.folder ?? "chat"))); }
 
   rename(title: string): void {
     if (!this.conversation || !title.trim()) return;
@@ -351,7 +357,8 @@ export class Tab {
       + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
-      + `A dashboard the person wants goes in ${this.folder}/dashboards/<name>.py (Streamlit or marimo): the panel lists it and starts it, so do not serve it yourself.\n`
+      + `A dashboard the person wants is one HTML page with its charts and data inside, no server: this conversation's own is ${this.folder}/dashboards/${this.name}/ (if it is not there yet, copy ${starterOf(this.host.ctx)} to it). Put the data in its build.py and one entry per chart in \`views\` of its page.html (each is a tab and a card of the index; keep the look, and take the examples out once real charts are in), then run build.py with the project's Python: it writes ${this.name}.html, which the panel opens. Another dashboard is another folder of dashboards/, made the same way. `
+      + `Streamlit or marimo (dashboards/<name>.py) only when the person asks for it by name: the panel starts it, never serve it yourself.\n`
       + `[session "${this.name}"] Run directory, outside the project: ${dir}. `
       + `What serves this session only goes there, never in the project: code that only displays or renders results in ${dir}/tools/, `
       + `pages to show the person in ${dir}/renders/ - an .html file, or for a page you SERVE (a monitor) a file <name>.url `

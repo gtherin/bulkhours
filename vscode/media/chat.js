@@ -234,7 +234,7 @@
   }
 
   // The conversation's working folder (a click changes it) and its
-  // dashboards: a click starts one and opens it, x stops it.
+  // dashboards: a click opens a page, or starts an app and opens it; x stops it.
   const folderRow = $("folder");
   function folder(s) {
     folderRow.hidden = !(s.signedIn && s.folder);
@@ -243,15 +243,15 @@
     folderRow.innerHTML = `<button type="button" id="wd" class="${s.folder.name ? "" : "none"}" title="${esc(`${W.folderTitle}\n${s.folder.path}${s.python ? `\n${W.python}: ${s.python}` : ""}`)}">`
       + `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4l1.5 1.5h7.5v8.5h-13z"/></svg><span>${esc(s.folder.name || W.folderChoose)}</span></button>`
       + (s.folder.name && s.permissions ? `<button type="button" id="perm">${esc(permLabel(s.permissions))}</button>` : "")
+      + (s.folder.name ? `<button type="button" id="owndash" title="${esc(W.dashboardOwnHint)}">${esc(W.dashboardOwn)}</button>` : "")
       + list.map((d, i) => `<span class="dash ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""}`
-        + ` title="${esc(`${d.state === "running" ? W.dashboardOpen : W.dashboardStart}\n${d.file}`)}">`
-        + `<i aria-hidden="true">${d.state === "running" ? "●" : d.state === "starting" ? "…" : "▶"}</i> ${esc(d.name)}</button>`
-        + (d.state === "stopped" ? "" : `<button type="button" class="x" data-stop="${i}" title="${esc(W.dashboardStop)}" aria-label="${esc(`${W.dashboardStop} ${d.name}`)}">×</button>`) + `</span>`).join("")
-      + (s.folder.name && !list.length ? `<button type="button" id="newdash" class="none">+ ${esc(W.dashboardNew)}</button>` : "");
+        + ` title="${esc(`${d.state === "running" || d.state === "page" ? W.dashboardOpen : W.dashboardStart}\n${d.file}`)}">`
+        + `${d.state === "page" ? "" : `<i aria-hidden="true">${d.state === "running" ? "●" : d.state === "starting" ? "…" : "▶"}</i> `}${esc(d.name)}</button>`
+        + (d.state === "stopped" || d.state === "page" ? "" : `<button type="button" class="x" data-stop="${i}" title="${esc(W.dashboardStop)}" aria-label="${esc(`${W.dashboardStop} ${d.name}`)}">×</button>`) + `</span>`).join("");
     $("wd").onclick = () => vscode.postMessage({ type: "folder" });
     folderRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.i)].file }));
     folderRow.querySelectorAll("[data-stop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.stop)].file, stop: true }));
-    if ($("newdash")) $("newdash").onclick = () => { input.value = W.dashboardAsk; grow(); input.focus(); };
+    if ($("owndash")) $("owndash").onclick = () => vscode.postMessage({ type: "ownDashboard" });
   }
 
   // What its edits changed: a file opens its diff, Undo puts them all back.

@@ -26,11 +26,11 @@ function run(cmd: string, args: string[], cwd: string): Promise<Result & { missi
 // A session's page (<run directory>/renders/x.html) in a tab beside the code,
 // shown again when the file changes. One tab per page.
 const open = new Map<string, vscode.WebviewPanel>();
-export function showPage(file: string, lang: Lang): void {
+export function showPage(file: string, lang: Lang, title = basename(file)): void {
   const existing = open.get(file);
   if (existing) { existing.reveal(undefined, true); return; }
   const dir = vscode.Uri.file(dirname(file));
-  const panel = vscode.window.createWebviewPanel("gateka.page", basename(file), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+  const panel = vscode.window.createWebviewPanel("gateka.page", title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
     { enableScripts: true, localResourceRoots: [dir], retainContextWhenHidden: true });
   const draw = (): void => {
     try {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.53 — 2026-12-23
+
+- Each chat has its own dashboard, one click away: an HTML page with an index of basic charts (line, bars, scatter, histogram, box, heatmap) on example data, which the assistant replaces with yours. Nothing to start; Streamlit and marimo stay for who asks for them.
+- A folder with both a page and an app shows the page.
+
 ## 0.1.52 — 2026-12-23
 
 - Each chat has its own working folder and shows that folder's dashboards only. It can be changed at any time: the same chat goes on in the new folder.

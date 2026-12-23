@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard title</title>
+<!-- One file, no server: build.py puts Plotly and the data in the page. The
+     panel shows it with connect-src 'none', so nothing can be fetched.
+     Each entry of `views` below is a tab and a card of the index. -->
+<!--PLOTLY-->
+<style>
+:root {
+  --surface: #fcfcfb; --page: #f4f4f1; --card: #ffffff; --line: #e6e6e3;
+  --ink: #1a1a19; --ink-2: #4a4a47; --muted: #6b6b68;
+  --blue: #2a78d6; --orange: #eb6834; --grey: #6b6b68; --accent-soft: rgba(42,120,214,0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #17171a; --page: #101013; --card: #1d1d21; --line: #2e2e33;
+    --ink: #e8e8e4; --ink-2: #b9b9b4; --muted: #9a9a95;
+    --blue: #6aa6ea; --orange: #f59162; --grey: #9a9a95; --accent-soft: rgba(106,166,234,0.14);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+header, main { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 20px; }
+main { padding-bottom: 56px; }
+h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h2 { font-size: 17px; margin: 26px 0 2px; }
+h2:first-of-type { margin-top: 10px; }
+.sub { color: var(--ink-2); margin: 0 0 14px; max-width: 70ch; }
+.note { color: var(--ink-2); font-size: 13.5px; margin: 8px 2px 0; max-width: 88ch; }
+.note b { color: var(--ink); }
+nav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+nav button { border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; font-weight: 500;
+  padding: 9px 13px; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; }
+nav button:hover { background: var(--accent-soft); color: var(--ink); }
+nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--blue); }
+.card, .tile, .controls { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.card { padding: 12px; margin-top: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.tile { padding: 11px 13px; }
+.tile .k, .control > label:first-child, .control > .k { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.tile .v { font-size: 25px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.tile .d, .readout { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-end; margin: 12px 0 2px; padding: 11px 13px; }
+.control { display: flex; flex-direction: column; gap: 4px; }
+.control select { font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; }
+.control input[type="range"] { width: 190px; accent-color: var(--blue); }
+.radio { display: flex; gap: 2px; background: var(--page); border: 1px solid var(--line); border-radius: 7px; padding: 2px; }
+.radio label { font-size: 13.5px; padding: 3px 10px; border-radius: 5px; cursor: pointer; color: var(--ink-2); }
+.radio input { position: absolute; opacity: 0; pointer-events: none; }
+.radio label:has(input:checked) { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.radio label:has(input:focus-visible) { outline: 2px solid var(--blue); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-top: 14px; }
+.cards .card { margin: 0; min-width: 0; }
+.cards button { border: 0; background: none; padding: 0 2px; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.cards button:hover { color: var(--blue); text-decoration: underline; }
+form[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dashboard title</h1>
+  <p class="sub">Example charts on made-up data: ask the assistant to put yours here.</p>
+  <nav id="tabs" role="tablist"></nav>
+</header>
+<main id="main"></main>
+<script>
+const DATA = /*DATA*/null;
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+const smoothed = (values, days) => values.map((_, i) => mean(values.slice(Math.max(0, i - days + 1), i + 1)));
+
+// draw(controls) returns Plotly traces and layout; `controls` holds the value
+// of each named input, and is empty on the index: give each one a default.
+const views = {
+  line: {
+    title: "Line", note: "A value over time.",
+    controls: `<div class="control"><label for="days">Smoothing (days)</label><input type="range" id="days" name="days" min="1" max="14" value="1"></div>`,
+    draw: ({ days = 1 }) => [[{ x: DATA.line.date, y: smoothed(DATA.line.value, Number(days)), mode: "lines", line: { color: color("--blue"), width: 2 } }]],
+  },
+  bars: {
+    title: "Bars", note: "Categories compared, sorted.",
+    controls: `<div class="control"><span class="k">Order</span><div class="radio"><label><input type="radio" name="order" value="high" checked><span>Highest first</span></label><label><input type="radio" name="order" value="low"><span>Lowest first</span></label></div></div>`,
+    draw: ({ order = "high" }) => {
+      const rows = [...DATA.bars].sort((a, b) => (order === "high" ? a.value - b.value : b.value - a.value));   // the first row is drawn at the bottom
+      return [[{ type: "bar", orientation: "h", y: rows.map((r) => r.name), x: rows.map((r) => r.value), marker: { color: color("--blue") } }]];
+    },
+  },
+  scatter: {
+    title: "Scatter", note: "Two measures against each other.",
+    draw: () => [[{ ...DATA.scatter, mode: "markers", marker: { color: color("--blue"), size: 7, opacity: 0.7 } }]],
+  },
+  histogram: {
+    title: "Histogram", note: "How values are spread.",
+    draw: () => [[{ type: "histogram", x: DATA.scatter.y, nbinsx: 16, marker: { color: color("--blue") } }], { bargap: 0.04 }],
+  },
+  box: {
+    title: "Box", note: "Spread per group: median, quartiles, outliers.",
+    draw: () => [Object.entries(DATA.box).map(([name, y]) => ({ type: "box", name, y, marker: { color: color("--blue") } })), { showlegend: false }],
+  },
+  heatmap: {
+    title: "Heatmap", note: "One value for each pair.",
+    draw: () => [[{ type: "heatmap", ...DATA.heatmap, colorscale: [[0, color("--card")], [1, color("--blue")]], colorbar: { thickness: 10, outlinewidth: 0 } }]],
+  },
+};
+
+function chart(el, [traces, layout = {}], height) {
+  const axis = { gridcolor: color("--line"), zerolinecolor: color("--line"), linecolor: color("--line"), automargin: true };
+  Plotly.react(el, traces, {
+    font: { color: color("--ink-2"), size: 12.5 }, height, showlegend: traces.length > 1,
+    paper_bgcolor: color("--card"), plot_bgcolor: color("--card"), margin: { t: 12, r: 12, b: 34, l: 40 },
+    ...layout, xaxis: { ...axis, ...layout.xaxis }, yaxis: { ...axis, ...layout.yaxis },
+  }, { responsive: true, displayModeBar: false });
+}
+
+function index() {
+  $("main").innerHTML = `<div class="tiles">${DATA.kpis.map((k) => `<div class="tile"><div class="k">${esc(k.label)}</div><div class="v">${esc(k.value)}</div><div class="d">${esc(k.detail)}</div></div>`).join("")}</div>`
+    + `<div class="cards">${Object.entries(views).map(([id, v]) => `<div class="card"><button data-tab="${id}">${esc(v.title)}</button><p class="note">${esc(v.note)}</p><div id="card-${id}"></div></div>`).join("")}</div>`;
+  for (const [id, v] of Object.entries(views)) chart($(`card-${id}`), v.draw({}), 210);
+}
+
+function view(id) {
+  const v = views[id];
+  $("main").innerHTML = `<h2>${esc(v.title)}</h2><p class="note">${esc(v.note)}</p>`
+    + `<form class="controls"${v.controls ? "" : " hidden"}>${v.controls ?? ""}</form><div class="card"><div id="figure"></div></div>`;
+  const form = document.querySelector("form"), draw = () => chart($("figure"), v.draw(Object.fromEntries(new FormData(form))), 420);
+  form.oninput = draw;
+  form.onsubmit = (e) => e.preventDefault();
+  draw();
+}
+
+let shown = "index";
+function show(id) {
+  shown = id;
+  $("tabs").innerHTML = [["index", "Index"], ...Object.entries(views).map(([k, v]) => [k, v.title])].map(([k, title]) =>
+    `<button role="tab" data-tab="${k}" aria-selected="${k === id}">${esc(title)}</button>`).join("");
+  if (id === "index") index(); else view(id);
+}
+document.body.onclick = (e) => { if (e.target.dataset.tab) show(e.target.dataset.tab); };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => show(shown));
+show(shown);
+</script>
+</body>
+</html>

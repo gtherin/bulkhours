@@ -9,7 +9,7 @@ import type { School } from "../core/school.ts";
 import { ConversationStore, stateRoot, type Opened, type Page, type Summary } from "../core/conversationStore.ts";
 import { homedir } from "node:os";
 import type { KeySource } from "./credentials.ts";
-import { Tab, type Pasted, type TabHost } from "./tab.ts";
+import { starterOf, Tab, type Pasted, type TabHost } from "./tab.ts";
 import { pythonFor } from "./python.ts";
 import { avatarData, type FileRef } from "../core/fileLinks.ts";
 import { showLink, showPage } from "./renderEditor.ts";
@@ -17,7 +17,7 @@ import { userInfo } from "node:os";
 import { existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { Dashboards, dashboardsIn, freePort, type Dashboard } from "../core/dashboards.ts";
+import { Dashboards, dashboardsIn, freePort, ownPage, pageOf, type Dashboard } from "../core/dashboards.ts";
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
 
 type FromPanel =
@@ -28,7 +28,7 @@ type FromPanel =
   | { type: "permission"; id: number; optionId: string | null }
   | { type: "tab"; id: number } | { type: "closeTab"; id: number } | { type: "rename"; id: number; title: string }
   | { type: "openFile"; path: string; line?: number; endLine?: number } | { type: "links" } | { type: "folder" }
-  | { type: "dashboard"; file: string; stop?: boolean } | { type: "undo" } | { type: "diff"; i: number }
+  | { type: "dashboard"; file: string; stop?: boolean } | { type: "ownDashboard" } | { type: "undo" } | { type: "diff"; i: number }
   | { type: "permissions"; inside?: string; outside?: string; drop?: number; add?: boolean }
   | { type: "openConversation"; file: string } | { type: "openRender"; file: string } | { type: "runPending" };
 
@@ -257,11 +257,25 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     await vscode.commands.executeCommand("vscode.diff", side(c.before), now, t(this.lang, "beforeNow", { name: basename(c.path) }), { preview: true });
   }
 
+  // This conversation's own dashboard, begun from the examples if it has none.
+  private async ownDashboard(tab: Tab): Promise<void> {
+    if (!tab.folder || tooWide(tab.folder, homedir())) return;
+    const name = tab.claimName();
+    try {
+      showPage(await ownPage(tab.folder, name, tab.title || name, starterOf(this.ctx), await this.python(tab.folder)), this.lang, name);
+    } catch (e) {
+      tab.failed(t(this.lang, "dashboardFailed", { name, message: (e as Error).message }), true);
+    }
+    this.dashboardsCache = undefined;
+    await this.render();
+  }
+
   // Only a dashboard the list offered: the panel never names a file of its own.
   private async dashboard(tab: Tab, file: string, stop = false): Promise<void> {
     if (stop) return this.dashboards.stop(file);
     const d = this.dashboardsOf(tab, true).find((x) => x.file === file);
     if (!d) return;
+    if (d.kind === "page") return showPage(d.file, this.lang, d.name);
     const port = await freePort();
     const external = (p: number) => vscode.env.asExternalUri(vscode.Uri.parse(`http://localhost:${p}/`));
     const address = await external(port);
@@ -279,8 +293,9 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   }
 
   private dashboardsShown(tab: Tab): Dashboard[] {
-    const list = this.dashboardsOf(tab);
     if (!tab.folder || tooWide(tab.folder, homedir())) return [];
+    const own = pageOf(tab.folder, tab.name);   // it has its own button
+    const list = this.dashboardsOf(tab).filter((d) => d.file !== own);
     return [...list, ...this.dashboards.started().filter((d) => inside(d.file, tab.folder!) && !list.some((x) => x.file === d.file))];
   }
 
@@ -412,6 +427,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       case "openFile": return openFile(m, this.active.folder);
       case "folder": return this.pickFolder();
       case "permissions": return this.setPermissions(tab, m);
+      case "ownDashboard": return this.ownDashboard(tab);
       case "dashboard": return this.dashboard(tab, m.file, m.stop);
       case "undo": return tab.undo();
       case "diff": return this.diff(tab, m.i);
@@ -641,7 +657,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       changes: { files: tab.changes.changed.map((c) => ({ name: basename(c.path), path: c.path })), undone: tab.changes.undone, commands: tab.changes.commands },
       permissions: { ...tab.permissions, grants: tab.permissions.grants.map((g) => ({ of: g.of,
         name: g.kind === "command" ? g.of : basename(g.of) + (g.kind === "folder" ? "/" : "") })) },
-      dashboards: this.dashboardsShown(tab).map(({ name, file }) => ({ name, file, state: this.dashboards.state(file) })),
+      dashboards: this.dashboardsShown(tab).map(({ name, file, kind }) => ({ name, file, state: kind === "page" ? "page" : this.dashboards.state(file) })),
       recent: tab.empty ? this.recent() : [],
       renders: this.rendersOf(tab).map(({ name, file, url }) => ({ name, file, ...(url ? { url } : {}) })),
       pending: Boolean(tab.pending) && !tab.busy,
@@ -697,7 +713,7 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
   "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "linksTitle", "recentTitle", "questionsCount", "pasteCode", "rendersTitle", "runPending", "pendingHint",
-  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardNew", "dashboardAsk",
+  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint",
   "permissions", "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 

@@ -3,7 +3,7 @@
 // agent is the real fake ACP agent from fixtures/, so the round trip is real.
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,7 +95,7 @@ function panel(signedIn = true, lang: "fr" | "en" = "en", schoolName = "IPSA",
   let send: (m: unknown) => Promise<void> = async () => {};
   let changed: () => void = () => {};
   const ctx: any = {
-    extensionUri: { fsPath: "/ext" }, extensionPath: "/ext",
+    extensionUri: { fsPath: "/ext" }, extensionPath: fileURLToPath(new URL("..", import.meta.url)),
     extension: { packageJSON: { version: "0.1.0" } },
     globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
     workspaceState: { get: (k: string) => workspace.get(k), update: async (k: string, v: unknown) => { workspace.set(k, v); } },
@@ -942,7 +942,28 @@ test("the folder's dashboards are buttons: one starts and opens, stops, or says 
   await eventually(() => p.last().dashboards[0].state === "stopped");
   settings.defaultInterpreterPath = "/nowhere/python";
   await p.send({ type: "dashboard", file });
-  assert.match(p.last().transcript.at(-1).text, /dashboard news did not start: .*ENOENT/);
+  assert.match(p.last().transcript.at(-1).text, /dashboard news did not open: .*ENOENT/);
+  delete settings.defaultInterpreterPath;
+});
+
+test("each chat has its own dashboard: made from the examples at the first click, then only opened", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "bh-own-"));
+  settings.defaultInterpreterPath = "python3";
+  const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", folder]]) });
+  await p.send({ type: "ready" });
+  await p.send({ type: "ownDashboard" });
+  const [name] = readdirSync(join(folder, "dashboards"));
+  const page = join(folder, "dashboards", name, `${name}.html`);
+  assert.match(readFileSync(page, "utf8"), /"bars": \[/);
+  assert.deepEqual(p.last().dashboards, [], "its own button, not listed twice");
+  writeFileSync(page, "<p>mine</p>");
+  await p.send({ type: "ownDashboard" });
+  assert.equal(readFileSync(page, "utf8"), "<p>mine</p>");
+  await p.send({ type: "send", text: "hello" });
+  await p.send({ type: "newChat" });
+  await p.send({ type: "ownDashboard" });
+  assert.equal(readdirSync(join(folder, "dashboards")).length, 2, "another chat has another one");
+  assert.deepEqual(p.last().dashboards, [{ name, file: page, state: "page" }]);
   delete settings.defaultInterpreterPath;
 });
 
