@@ -101,10 +101,10 @@ test("+ offers a new chat, one's own with who is in them, and those shared with 
   const before = offered.length;
   await chats(view([], []));
   assert.deepEqual([done, offered.length], [["new"], before], "nothing else to open: no list");
-  const full = view([{ file: "/m", title: "Ports", cwd: "/home/g/ports", updated: 0, questions: 2, model: "fast", people: "carla (can write)" }], [{ file: "/t", name: "hackathon3", owner: "ann", writes: true }]);
+  const full = view([{ file: "/m", title: "Ports", cwd: "/home/g/ports", updated: 0, questions: 2, model: "fast", people: "carla (can edit)" }], [{ file: "/t", name: "hackathon3", owner: "ann", writes: true }]);
   quickPick = (items) => items[0]; await chats(full);
   assert.deepEqual(offered.at(-1)!.map((i: any) => [i.label, i.description]), [["$(add) New chat", undefined], ["Your chats", undefined],
-    ["$(comment) Ports", "ports · shared with carla (can write)"], ["Shared with you", undefined], ["$(account) hackathon3", "ann"]]);
+    ["$(comment) Ports", "ports · shared with carla (can edit)"], ["Shared with you", undefined], ["$(account) hackathon3", "ann"]]);
   quickPick = (items) => items[2]; await chats(full);
   quickPick = (items) => items[4]; await chats(full);
   quickPick = () => undefined; await chats(full);

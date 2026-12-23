@@ -123,8 +123,11 @@ export class Conversation {
     else this.turn.push({ key: `tool:${id}`, update: { ...defined, sessionUpdate: "tool_call" } });
   }
 
+  // The answer under way, not written yet.
+  running(): Line[] { return this.turn.map((e) => ({ t: "update", update: e.update as SessionUpdate })); }
+
   end(reason: string): void {
-    for (const e of this.turn) this.write({ t: "update", update: e.update as SessionUpdate });
+    this.append(this.running());
     this.turn = [];
     this.write({ t: "stop", reason });
   }
@@ -222,6 +225,9 @@ export class ConversationStore {
     for (const l of parsed(file)) { if (l.t === "shared") return l.file; if (++n > 3) break; }
     return "";
   }
+
+  // Where a shared chat's dashboard is kept for who only reads it.
+  pagesDir(shared: string): string { return join(this.root, "shared-pages", createHash("sha256").update(dirname(shared)).digest("hex").slice(0, 16)); }
 
   // Every record of the state folder, oldest first (file names begin with
   // their time), whatever folder holds it.
@@ -460,11 +466,11 @@ function firstLine(text: string): string {
   return line.slice(0, TITLE_CHARS).replace(/\s+\S*$/, "") + "…";
 }
 
-function promptText(content: ContentBlock[]): string {
+export function promptText(content: ContentBlock[]): string {
   return content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n");
 }
 
-function promptImages(content: ContentBlock[]): string[] {
+export function promptImages(content: ContentBlock[]): string[] {
   return content.filter((b) => b.type === "image").map((b) => {
     const i = b as { mimeType: string; data: string };
     return `data:${i.mimeType};base64,${i.data}`;

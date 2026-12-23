@@ -5,7 +5,8 @@
 // marimo app is served. No VS Code here: the panel opens the page or address.
 import { randomBytes } from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { DASHBOARD } from "./sharing.ts";
 import { createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { isMarimo } from "./render.ts";
@@ -35,7 +36,7 @@ const appOf = (dir: string): Dashboard[] => APP_FILES.flatMap((f) => read(join(d
 // A dashboard's own folder: its page if it has one, else its app.
 function ownOf(dir: string): Dashboard[] {
   const name = basename(dir);
-  const file = [`${name}.html`, "index.html"].map((f) => join(dir, f)).find((f) => existsSync(f));
+  const file = [DASHBOARD, `${name}.html`, "index.html"].map((f) => join(dir, f)).find((f) => existsSync(f));
   return file ? [{ name, file, kind: "page" }] : appOf(dir);
 }
 
@@ -56,20 +57,25 @@ export function dashboardsIn(folder: string): Dashboard[] {
   return [...kept, ...(home === folder ? [] : own(folder))].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// A conversation's own dashboard: dashboards/<its name>/, begun from the
-// examples of media/dashboard at its first opening. Kept once there.
+// A conversation's own dashboard: dashboards/<its name>/dashboard.html, one
+// page with a tab per view (owner, 2026-12-23), drawn by the
+// assistant from the person's data. The example alone, as the first versions
+// put it there, is not one (owner, 2026-12-23: "draw from my data").
 const BUILD_MS = 60_000;
-export const pageOf = (folder: string, name: string): string => join(folder, "dashboards", name, `${name}.html`);
-export async function ownPage(folder: string, name: string, title: string, starter: string, python: string): Promise<string> {
-  const page = pageOf(folder, name), dir = dirname(page), build = join(dir, "build.py");
-  if (existsSync(page)) return page;
-  if (!existsSync(build)) {
-    cpSync(starter, dir, { recursive: true, force: false });
-    const template = join(dir, "page.html"), text = title.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"));
-    writeFileSync(template, readFileSync(template, "utf8").replaceAll("Dashboard title", () => text));
-  }
+export const pageOf = (folder: string, name: string): string => join(folder, "dashboards", name, DASHBOARD);
+export function hasOwn(folder: string, name: string, starter: string): boolean {
+  const page = pageOf(folder, name), build = join(dirname(page), "build.py");
+  if (!existsSync(build)) return existsSync(page);
+  const data = (file: string) => /^def data\(.*?(?=^def )/ms.exec(readFileSync(file, "utf8"))?.[0];
+  return data(build) !== data(join(starter, "build.py"));
+}
+export async function ownPage(folder: string, name: string, python: string): Promise<string> {
+  const page = pageOf(folder, name), build = join(dirname(page), "build.py"), before = join(dirname(page), `${name}.html`);
+  const named = () => { if (!existsSync(page) && existsSync(before)) renameSync(before, page); return existsSync(page); };   // as 1.2 called it
+  if (named()) return page;
   await new Promise<void>((resolve, reject) => execFile(python, [build], { cwd: folder, timeout: BUILD_MS }, (e, _out, said) =>
     (e ? reject(new Error(said.trim().split("\n").slice(-6).join("\n") || e.message)) : resolve())));
+  named();
   return page;
 }
 

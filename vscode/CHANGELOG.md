@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 — 2026-12-23
+
+- Two rows at the top instead of four: the chats, then this chat: its folder, its dashboard and who is in it. A click on the folder changes it and what the assistant may do; permissions show only when they are not the usual ones.
+- Sharing a chat shares its dashboard: people can read, or edit both. Dashboards are no longer shared by themselves.
+- One dashboard per chat, dashboard.html, with as many tabs as needed.
+- Before sharing, the panel says how many people of the team could open the file.
+- Security: in a shared folder, a colleague could make a write land in another file of the writer.
+- A chat's dashboard is drawn from your own data: "Draw basic graphs from my data" is the first suggestion, and what the Dashboard button writes when there is no dashboard yet. No more page of made-up examples.
+- In a shared chat, a colleague's question and their assistant's answer show as they are written, a few seconds behind, instead of once finished.
+
 ## 1.2.0 — 2026-12-23
 
 - A dashboard's page has the chat's own + and pictures at its top right: share it, see who reads it, change or stop, from the page.

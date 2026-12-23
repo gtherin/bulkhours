@@ -24,7 +24,7 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 #tabs { display: flex; align-items: stretch; gap: 2px; padding: 4px 0 0 8px; overflow: auto hidden; scrollbar-width: none;
   border-bottom: 1px solid var(--line); flex: none; }
 #tabs::-webkit-scrollbar { display: none; }
-.tab { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 12em; flex: none; padding: 4px 4px 5px 10px;
+.tab { display: flex; align-items: center; gap: 4px; min-width: 4.6em; max-width: 12em; flex: 0 1 auto; padding: 4px 4px 5px 10px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--muted); cursor: pointer; font-size: .92em;
   border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tab:hover { color: var(--vscode-foreground); background: var(--surface); }
@@ -36,8 +36,13 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 .tab.asking .name::before { animation: none; background: var(--vscode-editorWarning-foreground, var(--accent)); }
 .tab .x, .tab .ren { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer;
   border-radius: 4px; line-height: 1; padding: 2px 4px; font-size: 1.05em; }
-.tab .x { visibility: hidden; }
-.tab:hover .x, .tab.on .x { visibility: visible; }
+.tab { position: relative; padding-right: 10px; }
+.tab.on { padding-right: 4px; }
+.tab:not(.on) .x { display: none; position: absolute; right: 2px; background: var(--behind); }
+.tab:hover .x { display: block; }
+.tab.on { flex: none; }
+.tab:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.tab:not(:hover, :focus-within) .ren { display: none; }
 .tab .ren { display: grid; place-items: center; padding: 2px 3px; }
 .tab .ren svg { width: 12px; height: 12px; fill: currentColor; }
 .tab .x:hover, .tab .ren:hover { color: var(--vscode-foreground); background: var(--surface); }
@@ -46,23 +51,36 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
   border: 1px solid var(--vscode-focusBorder); border-radius: 4px; padding: 1px 4px; }
 #tabs .end { flex: none; position: sticky; right: 0; margin-left: auto; align-self: stretch; display: flex; align-items: center; gap: 3px;
   padding: 0 8px; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
-#tabs .end:empty { display: none; }
-#tabs .me { padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
-#tabs .me img { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: block; }
-#tabs .me:hover img { border-color: var(--accent); }
-#folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: .88em; flex: none; }
-#folder button { font: inherit; cursor: pointer; color: var(--vscode-foreground); background: none; border: 0; padding: 1px 9px; }
-#folder > button, #folder .dash { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; overflow: hidden; background: var(--surface);
+#tabs .from { position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; }
+#tabs .from img, #tabs .from b { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center;
+  font-size: .72em; font-weight: 600; color: var(--vscode-foreground); background: var(--surface); }
+#tabs .from[data-shared]::after { content: ""; position: absolute; right: 0; top: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); border: 1.5px solid var(--behind); }
+/* -- this chat's row: where it works, what it shows | who is in it ---------- */
+#folder { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: .88em; flex: none; }
+#folder .what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: 24px; }
+#folder .what button { font: inherit; cursor: pointer; color: var(--vscode-foreground); background: none; border: 0; padding: 1px 9px; }
+#folder .what .pill2, #folder .run { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; max-width: 100%; overflow: hidden; white-space: nowrap; background: var(--surface);
   border: 1px solid var(--line); border-radius: 999px; }
-#folder > button.none { border-style: dashed; color: var(--muted); }
-#folder > button:hover, #folder .dash:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-#folder .dash { gap: 0; }
-#folder .dash i { font-style: normal; font-size: .8em; color: var(--muted); }
-#folder .dash.running i { color: var(--accent); }
-#folder .dash .x { padding: 1px 8px 1px 0; color: var(--muted); }
-#folder .dash .x:hover { color: var(--vscode-foreground); }
-#folder svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.2; }
+#folder .pill2 > span { overflow: hidden; text-overflow: ellipsis; }
+#folder .what .pill2.none { border-style: dashed; color: var(--muted); }
+#folder .what .pill2:hover, #folder .run:hover, #folder #wd[aria-expanded="true"] { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#folder .what .pill2.go { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border-color: transparent; font-weight: 600; }
+#folder .what .pill2.go:hover { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)); }
+#folder em { display: inline-flex; align-items: center; gap: 3px; flex: none; font-style: normal; color: var(--muted); }
+#folder em svg { stroke: var(--vscode-editorWarning-foreground, currentColor); }
+#folder .only { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); padding: 1px 2px; }
+#folder .run { gap: 0; }
+#folder .run i { font-style: normal; font-size: .8em; color: var(--muted); }
+#folder .run.running i { color: var(--accent); }
+#folder .run .stop { padding: 1px 9px 1px 0; color: var(--muted); font-size: .85em; }
+#folder .run .stop:hover { color: var(--vscode-foreground); }
+#folder .what svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.2; }
+#folder .only svg { fill: currentColor; stroke: none; }
+@media (max-width: 300px) { #folder .w { display: none; } }
 #permissions { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: .9em; flex: none; max-height: 55vh; overflow: auto; }
+#permissions .place { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+#permissions .place span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#permissions .place button { flex: none; margin-left: auto; color: var(--vscode-textLink-foreground); }
 #permissions fieldset { border: 0; margin: 0 0 8px; padding: 0; }
 #permissions legend { padding: 0 0 2px; font-weight: 600; }
 #permissions label, #permissions .grant { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
@@ -75,12 +93,12 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 #permissions #permadd { padding-left: 0; }
 #permissions button:hover { color: var(--vscode-foreground); }
 .ask .why { color: var(--muted); font-size: .9em; }
-#renders, #changes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line);
+#changes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line);
   font-size: .88em; flex: none; }
-#renders .lbl, #changes .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .85em; margin-right: 2px; }
-#renders button, #changes button { font: inherit; cursor: pointer; color: var(--vscode-textLink-foreground); background: var(--surface);
+#changes .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .85em; margin-right: 2px; }
+#changes button { font: inherit; cursor: pointer; color: var(--vscode-textLink-foreground); background: var(--surface);
   border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#renders button:hover, #changes button:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#changes button:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 #changes { border-bottom: 0; border-top: 1px solid var(--line); }
 #changes #undo { margin-left: auto; color: var(--vscode-foreground); }
 #changes #undo:disabled { opacity: .5; cursor: default; }

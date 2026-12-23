@@ -5,16 +5,17 @@ import * as vscode from "vscode";
 import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession } from "../core/acpSession.ts";
 import { agentHome, launchFor, type AgentSpec } from "../core/agents.ts";
-import { decide, defaults, filesOf, type Action, type Grant, type Permissions, type Verdict } from "../core/workingFolder.ts";
+import { decide, defaults, filesOf, type Action, type Grant, type Permissions, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
+import { pageOf } from "../core/dashboards.ts";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
 import { condensed, type Conversation, type ConversationStore, type Opened, type Status } from "../core/conversationStore.ts";
-import { BEAT_MS, beat, claim, finish, takeIn, unheard } from "../core/together.ts";
+import { claim, finish, givePage, LIVE_MS, soFar, takeIn, takePage, unheard } from "../core/together.ts";
 import type { Me, Share } from "../core/sharing.ts";
 import type { KeySource } from "./credentials.ts";
 import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
@@ -87,7 +88,7 @@ export class Tab {
   turn = 0;
   lastBy = "";
   shared = "";
-  asked: { by: string; text: string } | undefined;
+  asked: { by: string; entries: Transcript } | undefined;
   // It was one side of a shared chat at the last look.
   wasTogether = false;
   // The session's name (conversationStore): the key of its run directory
@@ -200,6 +201,20 @@ export class Tab {
     return true;
   }
 
+  // Where this side keeps the chat's one dashboard: in its folder, or apart
+  // for who only reads it.
+  pageDir(s?: Share): string {
+    if (this.folder && this.name && !tooWide(this.folder, homedir()) && !this.reading) return dirname(pageOf(this.folder, this.name));
+    return s && !s.mine ? this.host.store.pagesDir(s.file) : "";
+  }
+
+  // The others' last version of it; said when it changed under this person.
+  catchUpPage(s: Share): boolean {
+    const dir = this.busy ? "" : this.pageDir(s), by = dir && takePage(s, dir, this.host.etc);
+    if (by && !this.reading) this.transcript = addNotice(this.transcript, t(this.host.lang, "dashboardChanged", { who: by }));
+    return Boolean(by);
+  }
+
   // Another working folder. An agent session cannot move: the next message
   // starts one there, handed the conversation.
   move(folder: string): void {
@@ -277,7 +292,9 @@ export class Tab {
     const s = this.host.together(this);
     const n = s && this.takeTurn(s, text, question);
     if (s && !n) return;
-    const beats = s && n ? setInterval(() => beat(s, n), BEAT_MS) : undefined;
+    const began = Date.now();
+    let told = "";
+    const beats = s && n ? setInterval(() => { told = soFar(s, this.host.me, n, [{ t: "prompt", content: question }, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
     beats?.unref?.();
     this.pending = "";
     this.changes.begin();
@@ -322,7 +339,7 @@ export class Tab {
       if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
     } finally {
       clearInterval(beats);
-      if (s && n) this.giveTurn(s, n);
+      if (s && n) this.giveTurn(s, n, began);
       this.busy = false;
       this.activity = null;
       clearInterval(this.activityTimer);
@@ -336,6 +353,7 @@ export class Tab {
   // colleague is asking.
   private takeTurn(s: Share, text: string, question: ContentBlock[]): number | undefined {
     this.catchUp(s);
+    this.catchUpPage(s);
     const got = claim(s, this.host.me, this.turn, { t: "prompt", content: question }, this.host.etc);
     if ("n" in got) return got.n;
     this.host.giveBack(this, text);
@@ -344,8 +362,12 @@ export class Tab {
     return undefined;
   }
 
-  private giveTurn(s: Share, n: number): void {
-    try { finish(s, this.host.me, n, this.conversation); } catch (e) {
+  private giveTurn(s: Share, n: number, began: number): void {
+    try {
+      finish(s, this.host.me, n, this.conversation);
+      const dir = this.pageDir(s);
+      if (dir) givePage(s, n, dir, began);
+    } catch (e) {
       this.host.log.append(`turn not shared: ${(e as Error).message}\n`);
       this.transcript = addNotice(this.transcript, t(this.host.lang, "turnNotShared"));
     }
@@ -441,7 +463,7 @@ export class Tab {
       + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
-      + `A dashboard the person wants is one HTML page with its charts and data inside, no server: this conversation's own is ${this.folder}/dashboards/${this.name}/ (if it is not there yet, copy ${starterOf(this.host.ctx)} to it). Put the data in its build.py and one entry per chart in \`views\` of its page.html (each is a tab and a card of the index; keep the look, and take the examples out once real charts are in), then run build.py with the project's Python: it writes ${this.name}.html, which the panel opens. Another dashboard is another folder of dashboards/, made the same way. `
+      + `A dashboard the person wants is one HTML page with its charts and data inside, no server: this conversation's own is ${this.folder}/dashboards/${this.name}/ (if it is not there yet, copy ${starterOf(this.host.ctx)} to it). Put the data in its build.py and one entry per chart in \`views\` of its page.html (each is a tab and a card of the index; keep the look, and take every example out: a page never shows made-up numbers), then run build.py with the project's Python: it writes dashboard.html, which the panel opens. This conversation has this ONE dashboard: another subject is another tab of it. When the conversation is shared, colleagues see it, and those who may edit change it too: read build.py again before you change it. Asked for graphs without being told of what: look in the working folder (the open file, notebooks, csv, parquet, json...), read the columns, choose the few that say most, draw a line over time, bars per category, a spread, a relation between two, as the data allows, and say in one sentence which files were used. No data found: ask where it is, draw nothing. `
       + `Streamlit or marimo (dashboards/<name>.py) only when the person asks for it by name: the panel starts it, never serve it yourself.\n`
       + `[session "${this.name}"] Run directory, outside the project: ${dir}. `
       + `What serves this session only goes there, never in the project: code that only displays or renders results in ${dir}/tools/, `

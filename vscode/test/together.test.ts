@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSyn
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ConversationStore, type Line } from "../src/core/conversationStore.ts";
-import { groupsOf, share, sharesIn, turnsDir } from "../src/core/sharing.ts";
-import { askingNow, beat, claim, finish, since, takeIn, turnsOf, unheard } from "../src/core/together.ts";
+import { groupsOf, refresh, share, sharesIn, turnsDir, unshare } from "../src/core/sharing.ts";
+import { askingNow, beat, claim, entriesOf, finish, givePage, since, soFar, takePage, takeIn, turnsOf, unheard } from "../src/core/together.ts";
 
 const { uid, gid } = userInfo();
 const ann = { username: "ann", uid }, ben = { username: "ben", uid: uid + 1 };
@@ -45,6 +45,47 @@ test("a turn is one person's until it ends, then reaches the others once; their 
   assert.equal(takeIn(s, record, o.turn, home), 0);
   assert.deepEqual(unheard(o.transcript, "ann").length, 2);
   assert.equal(claim(s, ann, o.turn, ask("next"), home) && askingNow(s, home)?.by, "ann");
+});
+
+test("an answer is followed as it is written, without its keys, and taken in once ended", () => {
+  const { home, store, record, s } = chat();
+  claim(s, ben, 0, ask("mine"), home);
+  const own = store.continued(s.file, "Ports", { cwd: "/b", school: "x" }, { owner: "ann", more: [], joined: true })!.conversation;
+  own.asked(1, "ben"); own.prompt([{ type: "text", text: "mine" }]);
+  const say = (text: string) => own.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } } as any);
+  const seen = () => entriesOf(askingNow(s, home)!).map((e) => ("text" in e ? e.text : e.kind));
+  say("It is ");
+  let told = soFar(s, ben, 1, [ask("mine"), ...own.running()], "");
+  assert.deepEqual(seen(), ["mine", "It is "]);
+  say("7, token=abcdefghijklmnop");
+  told = soFar(s, ben, 1, [ask("mine"), ...own.running()], told);
+  assert.deepEqual(seen(), ["mine", "It is 7, token=[key removed]"]);
+  assert.equal(takeIn(s, record, 0, home), 0, "not in the record before its end");
+  own.end("end_turn");
+  finish(s, ben, 1, own);
+  assert.deepEqual([askingNow(s, home), takeIn(s, record, 0, home)], [undefined, 1]);
+});
+
+test("the dashboard is one for all: the last version by who may edit; a reader's or an older one is not taken", () => {
+  const { home, s, dir } = chat(), theirs = mkdtempSync(join(tmpdir(), "ben-")), mine = mkdtempSync(join(tmpdir(), "ann-"));
+  const now = Date.now(), write = (d: string, text: string, at: number) => { writeFileSync(join(d, "dashboard.html"), text); utimesSync(join(d, "dashboard.html"), new Date(at), new Date(at)); };
+  const page = (d: string) => readFileSync(join(d, "dashboard.html"), "utf8");
+  assert.equal(takePage(s, theirs, home), "", "none yet");
+  write(mine, "first", now - 9000);
+  refresh(sharesIn(groupsOf(home, ann, home), ann, home), () => join(mine, "dashboard.html"));
+  assert.deepEqual([takePage(s, theirs, home), page(theirs), takePage(s, theirs, home)], ["ann", "first", ""]);
+  claim(s, ben, 0, ask("change it"), home);
+  givePage(s, 1, theirs, now);
+  assert.deepEqual(readdirSync(dir), ["0001.jsonl"], "not changed in this turn: nothing given");
+  write(theirs, "second", now + 10); writeFileSync(join(theirs, "build.py"), "ben's");
+  givePage(s, 1, theirs, now);
+  assert.deepEqual([takePage(s, mine, home), page(mine), readFileSync(join(mine, "build.py"), "utf8"), readFileSync(join(mine, "dashboard.previous.html"), "utf8")], ["ben", "second", "ben's", "first"]);
+  // Named as cat's, who may only read: as its turn, it does not count.
+  writeFileSync(join(dir, "0002.jsonl"), '{"t":"by","by":"cat"}\n{"t":"stop","reason":"end_turn"}\n');
+  writeFileSync(join(dir, "0002.html"), "third"); utimesSync(join(dir, "0002.html"), new Date(now + 5000), new Date(now + 5000));
+  assert.deepEqual([takePage(s, mine, home), page(mine)], ["", "second"]);
+  unshare(sharesIn(groupsOf(home, ann, home), ann, home)[0]);
+  assert.deepEqual(readdirSync(join(home, "research", "shared-chats")), []);
 });
 
 test("a turn that never began is given back; one whose person is gone frees the chat", () => {

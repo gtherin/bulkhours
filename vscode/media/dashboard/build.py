@@ -1,4 +1,4 @@
-"""Build <folder name>.html beside this file: one page, no server.
+"""Build dashboard.html beside this file: one page, no server.
 
 Run it again whenever the data changes; an open page redraws by itself.
 """
@@ -47,7 +47,7 @@ def main() -> None:
     page = (HERE / "page.html").read_text(encoding="utf-8")
     values = json.dumps(data(), default=str).replace("</", "<\\/")
     page = page.replace("/*DATA*/null", values, 1).replace("<!--PLOTLY-->", plotly(), 1)
-    out = HERE / f"{HERE.name}.html"
+    out = HERE / "dashboard.html"
     out.write_text(page, encoding="utf-8")
     print(out)
 

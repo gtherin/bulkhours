@@ -2,21 +2,23 @@
 // also be edit for the chat"). One request at a time, each answered by the
 // assistant of who asked: their account, folder, permissions and budget.
 //   <share>/turns/<n>.jsonl   {"t":"by","by":"carla"}, then the turn's lines
+//   <share>/turns/<n>.html, <n>.py   the chat's dashboard, if that turn changed it
 // Creating the file IS taking the turn: it succeeds for one person only. The
 // folder is sticky, so nobody changes another's turn, and a turn counts only
 // if the account that wrote it is the owner or was given the right to write.
 // Each person's own record holds everybody's turns, marked {"t":"turn"}: the
 // owner's record, shared with the rest, brings latecomers up to date.
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, utimesSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { turnLines, type Conversation, type Line } from "./conversationStore.ts";
-import { EVERYONE, put, table, turnsDir, withoutKeys, type Me, type Share } from "./sharing.ts";
-import type { Transcript } from "./transcript.ts";
+import { promptImages, promptText, turnLines, type Conversation, type Line } from "./conversationStore.ts";
+import { DASHBOARD, EVERYONE, pageIn, put, putPage, table, turnsDir, withoutKeys, type Me, type Share } from "./sharing.ts";
+import { addUserPrompt, applyUpdate, type Transcript } from "./transcript.ts";
 
 export type Turn = { n: number; by: string; file: string; ended: boolean; touched: number; lines: Line[] };
 
-// Who asks says so again every half minute; silent for longer, they are gone.
-export const BEAT_MS = 30_000;
+// Who asks gives what their assistant has said so far, and says they are still
+// there; silent for longer, they are gone.
+export const LIVE_MS = 3_000;
 const GONE_MS = 180_000;
 const MAX_BYTES = 20e6;
 const TURN = /^(\d{4,})\.jsonl$/;
@@ -92,6 +94,17 @@ function tell(s: Share, me: Me, n: number, lines: Line[]): void {
   put(fileOf(s, n), Buffer.byteLength(all) <= MAX_BYTES ? all : text(lines.filter((l) => l.t !== "update" || l.update.sessionUpdate === "agent_message_chunk")));
 }
 
+// So far, for the others to follow (owner, 2026-12-23: "that changes does not
+// update mine ?"); returns what was told, to tell it once.
+export function soFar(s: Share, me: Me, n: number, lines: Line[], told: string): string {
+  const now = JSON.stringify(lines);
+  if (now === told) beat(s, n); else try { tell(s, me, n, lines); } catch { /* no longer shared */ }
+  return now;
+}
+
+export const entriesOf = (turn: Turn): Transcript => turn.lines.reduce<Transcript>((all, l) => (l.t === "prompt" ? addUserPrompt(all, promptText(l.content), promptImages(l.content), turn.by)
+  : l.t === "update" ? applyUpdate(all, l.update) : all), []);
+
 export function beat(s: Share, n: number): void {
   try { utimesSync(fileOf(s, n), new Date(), new Date()); } catch { /* no longer shared */ }
 }
@@ -101,6 +114,47 @@ export function finish(s: Share, me: Me, n: number, record: Conversation | undef
   const mine = record && turnLines(record.file).find((t) => t.n === n);
   if (mine) return tell(s, me, n, mine.lines);
   try { unlinkSync(fileOf(s, n)); } catch { /* no longer shared */ }
+}
+
+// The chat's dashboard, one page for everybody in it: the version written last,
+// by its owner or in a turn of someone who may edit.
+type Page = { file: string; by: string; at: number };
+function pageNow(s: Share, etc?: string): Page | undefined {
+  const turns = turnsOf(s, etc).map((x): [string, string] => [x.file.replace(/jsonl$/, "html"), x.by]);
+  const owner = lstatSync(s.file).uid;
+  return ([[pageIn(s), s.owner], ...turns] as [string, string][]).flatMap(([file, by]): Page[] => {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    const uid = file === pageIn(s) ? owner : lstatSync(file.replace(/html$/, "jsonl"), { throwIfNoEntry: false })?.uid;
+    return st?.isFile() && st.uid === uid && st.size <= MAX_BYTES ? [{ file, by, at: st.mtimeMs }] : [];
+  }).sort((a, b) => b.at - a.at)[0];
+}
+
+// Given with the turn that changed it; this person's earlier versions go.
+export function givePage(s: Share, n: number, dir: string, since: number): void {
+  const page = join(dir, DASHBOARD), build = join(dir, "build.py");
+  if (s.mine || !((statSync(page, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= since)) return;
+  const to = fileOf(s, n), uid = lstatSync(to).uid;
+  for (const f of readdirSync(turnsDir(s)).filter((x) => /^\d+\.(html|py)$/.test(x)).map((x) => join(turnsDir(s), x))) if (lstatSync(f).uid === uid) unlinkSync(f);
+  if (existsSync(build)) putPage(build, to.replace(/jsonl$/, "py"));
+  putPage(page, to.replace(/jsonl$/, "html"));
+}
+
+// This person's copy brought up to the last version, the one it replaces kept
+// beside it; who changed it, when it is another page than theirs. The recipe
+// comes along and is never run by itself.
+export function takePage(s: Share, dir: string, etc?: string): string {
+  const p = pageNow(s, etc), page = join(dir, DASHBOARD), had = statSync(page, { throwIfNoEntry: false });
+  if (!p || (had && had.mtimeMs >= p.at)) return "";
+  mkdirSync(dir, { recursive: true });
+  if (had && readFileSync(page).equals(readFileSync(p.file))) { utimesSync(page, new Date(), new Date(p.at)); return ""; }
+  const recipe = p.file.replace(/html$/, "py"), st = p.file === pageIn(s) ? undefined : lstatSync(recipe, { throwIfNoEntry: false });
+  if (had) renameSync(page, join(dir, "dashboard.previous.html"));
+  if (st?.isFile() && st.uid === lstatSync(p.file).uid) {
+    if (existsSync(join(dir, "build.py"))) renameSync(join(dir, "build.py"), join(dir, "build.previous.py"));
+    putPage(recipe, join(dir, "build.py"));
+  }
+  putPage(p.file, page);
+  return p.by;
 }
 
 // What the others asked after this person's last question: their assistant has not seen it.

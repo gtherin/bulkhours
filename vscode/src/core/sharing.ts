@@ -3,11 +3,14 @@
 // "dashboards the same way"). A share is a copy in a group's folder, never a
 // link into a home:
 //   ~/shared/<group>/shared-dashboards/<owner>--<name>/{share.json,<name>.html}
-//   ~/shared/<group>/shared-chats/<owner>--<name>/{share.json,<name>.jsonl}
+//   ~/shared/<group>/shared-chats/<owner>--<name>/{share.json,<name>.jsonl,dashboard.html}
+// Since 1.3.0 a chat is what is shared, and its dashboard goes with it: to
+// read, or to edit. A dashboard shared by itself earlier can only be ended.
 // The parent is sticky and the copy is the owner's alone to write (0750): the
 // group reads it, nobody else changes or removes it. Who it is for is by name;
 // that list is kept by the panel, not by the machine: it says so before sharing.
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { slug } from "./conversationStore.ts";
 
@@ -120,12 +123,22 @@ export function sharesIn(groups: Group[], me: Me, etc = "/etc"): Share[] {
 
 // Whole or not at all: a reader never opens half a file.
 // Written, not copied: copyFile keeps the original's group, which shuts readers out.
+// In a folder others write in, its temporary name is not guessed and never
+// one that is there already: a link set in its place would lead elsewhere.
 export function put(file: string, content: string | Buffer): void {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, content, { mode: 0o640 });
-  chmodSync(tmp, 0o640);
+  const tmp = `${file}.${randomBytes(8).toString("hex")}.tmp`, fd = openSync(tmp, "wx", 0o640);
+  try { writeFileSync(fd, content); fchmodSync(fd, 0o640); } finally { closeSync(fd); }
   renameSync(tmp, file);
 }
+
+// A page keeps its time: the last written of the versions is the one shown.
+export function putPage(from: string, to: string): void {
+  const { atime, mtime } = statSync(from);
+  put(to, readFileSync(from));
+  utimesSync(to, atime, mtime);
+}
+export const DASHBOARD = "dashboard.html";
+export const pageIn = (s: { file: string }): string => join(dirname(s.file), DASHBOARD);
 
 // Where those who may write put their turns (together.ts).
 export const turnsDir = (s: { file: string }): string => join(dirname(s.file), "turns");
@@ -155,17 +168,20 @@ export function unshare(s: Share): void {
   const dir = dirname(s.file);
   unlinkSync(join(dir, "share.json"));
   unlinkSync(s.file);
+  if (existsSync(pageIn(s))) unlinkSync(pageIn(s));
   const turns = turnsDir(s);
   if (existsSync(turns)) { readdirSync(turns).forEach((f) => unlinkSync(join(turns, f))); rmdirSync(turns); }
   rmdirSync(dir);
 }
 
 // Changed since: readers get the new version. One gone or not readable
-// leaves its last version.
-export function refresh(shares: Share[]): void {
+// leaves its last version. `pageOf`: the dashboard of the chat kept in a record.
+export function refresh(shares: Share[], pageOf: (source: string) => string | undefined = () => undefined): void {
   for (const s of shares.filter((x) => x.mine)) {
     try {
       if (statSync(s.source).mtimeMs > statSync(s.file).mtimeMs) put(s.file, contentOf(s.kind, s.source));
+      const page = s.kind === "chat" ? pageOf(s.source) : undefined, at = page && statSync(page, { throwIfNoEntry: false })?.mtimeMs;
+      if (at && at > (statSync(pageIn(s), { throwIfNoEntry: false })?.mtimeMs ?? 0)) putPage(page, pageIn(s));
     } catch { /* kept as it was */ }
   }
 }
