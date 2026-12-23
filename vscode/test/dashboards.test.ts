@@ -76,12 +76,12 @@ test("a dashboard named after its folder takes the standard name; the newer of t
   mkdirSync(dir, { recursive: true });
   assert.equal(pageOf(top, "hormuz"), join(dir, "dashboard.html"));
   assert.equal(pageOf(dir, "another-chat"), join(dir, "dashboard.html"), "in a dashboard's own folder, it is that one");
-  assert.equal(hasOwn(dir, "x", top), false);
+  assert.equal(hasOwn(dir, top), false);
   writeFileSync(join(dir, "hormuz.html"), "1");
-  assert.equal(hasOwn(dir, "x", top), true);
+  assert.equal(hasOwn(dir, top), true);
   assert.deepEqual(readdirSync(dir), ["dashboard.html"]);
   writeFileSync(join(dir, "hormuz.html"), "2");   // built again by a recipe of before
   utimesSync(join(dir, "hormuz.html"), new Date(), new Date(Date.now() + 1000));
-  hasOwn(dir, "x", top);
+  hasOwn(dir, top);
   assert.deepEqual([readdirSync(dir), readFileSync(join(dir, "dashboard.html"), "utf8")], [["dashboard.html"], "2"]);
 });

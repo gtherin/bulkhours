@@ -71,15 +71,15 @@ function settle(page: string): void {
   const before = join(dirname(page), `${basename(dirname(page))}.html`), at = (f: string) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   if (at(before) > at(page)) renameSync(before, page);
 }
-export function hasOwn(folder: string, name: string, starter: string): boolean {
-  const page = pageOf(folder, name), build = join(dirname(page), "build.py");
+export function hasOwn(dir: string, starter: string): boolean {
+  const page = join(dir, DASHBOARD), build = join(dir, "build.py");
   settle(page);
   if (!existsSync(build)) return existsSync(page);
   const data = (file: string) => /^def data\(.*?(?=^def )/ms.exec(readFileSync(file, "utf8"))?.[0];
   return data(build) !== data(join(starter, "build.py"));
 }
-export async function ownPage(folder: string, name: string, python: string): Promise<string> {
-  const page = pageOf(folder, name), build = join(dirname(page), "build.py");
+export async function ownPage(dir: string, folder: string, python: string): Promise<string> {
+  const page = join(dir, DASHBOARD), build = join(dir, "build.py");
   settle(page);
   if (existsSync(page)) return page;
   await new Promise<void>((resolve, reject) => execFile(python, [build], { cwd: folder, timeout: BUILD_MS }, (e, _out, said) =>

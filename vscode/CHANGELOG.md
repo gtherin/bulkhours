@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.2 — 2026-12-23
+
+- A chat keeps its dashboard when its folder changes, and its assistant is told where it is. A chat without one can take a dashboard you already have, from its Dashboard button.
+- Fixed: a shared chat open in two windows showed the same question twice.
+
+## 1.4.1 — 2026-12-23
+
+- A dashboard's page has a reload button at its top right.
+- Fixed: renaming a chat before its first question did nothing.
+
+## 1.4.0 — 2026-12-23
+
+- Shared chats are encrypted: only the people picked can read them, dashboard included. They lie in the server's public folder, so anyone on the server can be picked, not only people of one's own team.
+- Someone taken out of a chat reads nothing that comes next. Someone who has not opened this version yet can be picked: they read the chat once they have.
+- Chats shared before are encrypted at the first start, with the same people, and their readable copies removed. Dashboards that were shared by themselves are no longer shared.
+
 ## 1.3.2 — 2026-12-23
 
 - Fixed: a chat with a pasted picture showed empty, and its folder could not be changed (1.3.0, 1.3.1).

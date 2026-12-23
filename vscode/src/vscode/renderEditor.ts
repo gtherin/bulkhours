@@ -27,7 +27,7 @@ function run(cmd: string, args: string[], cwd: string): Promise<Result & { missi
 // shown again when the file changes. One tab per page.
 const open = new Map<string, vscode.WebviewPanel>();
 // Who a page is shared with, and the question that changes it: the chat's own.
-export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; ask: (file: string, name: string) => Promise<void> };
+export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; ask: (file: string) => Promise<void>; latest: () => void };
 const told = new Map<string, string>();
 export function tellPages(sharing: PageSharing): void {
   for (const [file, panel] of open) {
@@ -46,11 +46,12 @@ export function showPage(file: string, lang: Lang, sharing: PageSharing, title =
     { enableScripts: true, localResourceRoots: [dir], retainContextWhenHidden: true });
   const asset = (name: string) => readFileSync(join(sharing.media, name), "utf8");
   const parts = { people: asset("people.js"), page: asset("page.js"), css: asset("people.css") };
+  let drawn = 0;                      // the same page again is drawn again only if its text differs
   const draw = (): void => {
     try {
       const state = sharing.of(file);
       told.set(file, JSON.stringify(state));
-      panel.webview.html = pageHtml(readFileSync(file, "utf8"), `${panel.webview.asWebviewUri(dir).toString()}/`, panel.webview.cspSource, barHtml(parts, sharing.accent, state));
+      panel.webview.html = pageHtml(readFileSync(file, "utf8"), `${panel.webview.asWebviewUri(dir).toString()}/`, panel.webview.cspSource, barHtml(parts, sharing.accent, state, t(lang, "pageReload"))) + `<!-- ${++drawn} -->`;
     } catch (e) {
       panel.webview.html = `<body><pre>${t(lang, "renderUnreadable", { message: (e as Error).message }).replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</pre>`;
     }
@@ -59,7 +60,10 @@ export function showPage(file: string, lang: Lang, sharing: PageSharing, title =
   watcher.onDidChange(draw);
   watcher.onDidCreate(draw);          // replaced whole, as a shared page is
   open.set(file, panel);
-  panel.webview.onDidReceiveMessage((m) => { if (m?.type === "share") void sharing.ask(file, title.replace(/\.html?$/i, "")); });
+  panel.webview.onDidReceiveMessage((m) => { 
+    if (m?.type === "share") void sharing.ask(file);
+    if (m?.type === "reload") { sharing.latest(); draw(); }
+  });
   panel.onDidDispose(() => { watcher.dispose(); open.delete(file); told.delete(file); });
   draw();
 }

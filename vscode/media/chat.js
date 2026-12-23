@@ -194,11 +194,11 @@
     const one = shared.slice(0, shared.length > WAITING + 1 ? WAITING : WAITING + 1), rest = shared.length - one.length;
     const button = (attr, say, inside) => `<button type="button" class="from" ${attr} title="${esc(say)}" aria-label="${esc(say)}">${inside}</button>`;
     return !shared.length ? "" : `<span class="end">` + one.map((r) =>
-      button(`data-shared="${esc(r.file)}"`, `${W.sharedTitle} · ${r.owner}\n${r.kind === "chat" ? `${W.sharedChat}: ` : ""}${r.name}`, face({ avatar: r.avatar, name: r.owner }))).join("")
+      button(`data-shared="${esc(r.file)}"`, `${W.sharedTitle} · ${r.owner}\n${W.sharedChat}: ${r.name}`, face({ avatar: r.avatar, name: r.owner }))).join("")
       + (rest ? button("data-more", `${W.sharedTitle} (${shared.length})`, `<b>+${rest}</b>`) : "") + `</span>`;
   }
 
-  const named = (id) => lastState?.tabs.find((x) => x.id === id)?.named;   // once it has a question (its record)
+  const named = (id) => lastState?.tabs.find((x) => x.id === id)?.named;   // not a colleague's, only read
   strip.onclick = (ev) => {
     const el = ev.target.closest(".tab"), b = ev.target.closest("button"), id = Number(el?.dataset.id);
     if (b?.dataset.shared) vscode.postMessage({ type: "openShared", file: b.dataset.shared });
@@ -452,7 +452,7 @@
     if (ev.data.type === "state") render(ev.data);
     // From the editor (Ask MaQI): a file or selection, added to what is typed.
     if (ev.data.type === "insert") {
-      input.value = (input.value && !/\s$/.test(input.value) ? input.value + "\n" : input.value) + ev.data.text;
+      if (!input.value.split("\n").includes(ev.data.text)) input.value = (input.value && !/\s$/.test(input.value) ? input.value + "\n" : input.value) + ev.data.text;
       grow();
       input.focus();
     }

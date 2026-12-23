@@ -40,11 +40,11 @@ export function pageHtml(html: string, baseHref: string, source: string, bar = "
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => `${h}${head}`) : `${head}${html}`;
 }
 
-// The page's sharing bar (media/page.js), put before the page's own scripts.
+// The page's bar (media/page.js), put before the page's own scripts.
 export type PageState = { people: { name: string; label: string; writes: boolean; avatar: string }[]; add: string; hint: string; fixed: boolean };
-export function barHtml(js: { people: string; page: string; css: string }, accent: string, state: PageState): string {
+export function barHtml(js: { people: string; page: string; css: string }, accent: string, state: PageState, reload: string): string {
   const data = (x: unknown) => JSON.stringify(x).replace(/</g, "\\u003c");
-  return `<script>{const PEOPLE_CSS=${data(js.css)},PEOPLE_ACCENT=${data(accent)},PEOPLE_STATE=${data(state)};${js.people}\n${js.page}}</script>`;
+  return `<script>{const PEOPLE_CSS=${data(js.css)},PEOPLE_ACCENT=${data(accent)},PEOPLE_STATE=${data(state)},PEOPLE_RELOAD=${data(reload)};${js.people}\n${js.page}}</script>`;
 }
 
 export function showable(html: string): string {
