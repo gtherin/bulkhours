@@ -3,10 +3,10 @@
 // readable by its owner only, compact, and read back into the panel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, utimesSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, statSync, utimesSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConversationStore, condensed, stateRoot } from "../src/core/conversationStore.ts";
+import { ConversationStore, condensed, stateRoot, otherRoots } from "../src/core/conversationStore.ts";
 
 const root = () => mkdtempSync(join(tmpdir(), "bh-state-"));
 const header = { agent: "gateka", session: "s-1", model: "fast", school: "ipsa", cwd: "/work/cuda" };
@@ -280,4 +280,18 @@ test("a served page is a .url file in the renders folder: its address, http(s) o
   write(join(dir, "report.html"), "<p>x</p>");
   const pages = store.renders(name);
   assert.deepEqual(pages.map((p) => [p.name, p.url ?? null]).sort(), [["dashboard", "http://localhost:8501/"], ["report.html", null]]);
+});
+
+test("every chat is listed, whatever its folder and whichever of the two places keeps it", () => {
+  const home = mkdtempSync(join(tmpdir(), "bh-roots-")), a = join(home, ".local/state/maqi"), b = join(home, ".maqi");
+  const put = (root: string, cwd: string, text: string) => {
+    const dir = join(root, "conversations", "d"); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${text}.jsonl`), [{ t: "header", v: 1, agent: "x", session: "s", model: "fast", school: "maqi", cwd, created: "" }, { t: "prompt", content: [{ type: "text", text }] }].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  };
+  put(a, "/w/one", "alpha"); put(a, "/w/two", "beta"); put(b, "/w/one", "gamma");
+  assert.deepEqual(otherRoots({}, home, "maqi", a), [b]);
+  assert.deepEqual(otherRoots({ GATEKA_STATE_HOME: a }, home, "maqi", a), []);
+  const store = new ConversationStore(a, otherRoots({}, home, "maqi", a));
+  assert.deepEqual(store.list().map((c) => c.title).sort(), ["alpha", "beta", "gamma"]);
+  assert.deepEqual(store.list("/w/two").map((c) => c.title), ["beta"]);
 });

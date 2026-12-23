@@ -64,7 +64,7 @@ export class AgentSession {
                      resume?: string): Promise<AgentSession> {
     if (!existsSync(cwd)) throw new Error(`workspace folder "${cwd}" does not exist`);
     const child = spawn(launch.command, launch.args, {
-      cwd, env: { ...process.env, ...launch.env }, stdio: ["pipe", "pipe", "pipe"],
+      cwd, env: launch.alone ? launch.env : { ...process.env, ...launch.env }, stdio: ["pipe", "pipe", "pipe"],
     });
     const failed = new Promise<never>((_, reject) => {
       child.once("error", (e) => reject(new Error(`could not start "${launch.command}": ${e.message}`)));

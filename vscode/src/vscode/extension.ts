@@ -85,8 +85,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
   }
 }
 
-// + : a new chat, or one to go on with: the person's own, newest first, then
-// those colleagues share, each with whose it is (owner, 2026-12-23). With no
+// + and All chats: a new chat, or one to go on with: those open in a tab, the
+// archived ones (every other chat, whatever its folder), newest first, then those colleagues share, each with whose it is (owner, 2026-12-23). With no
 // other chat there is nothing to choose.
 export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | "openShared">, lang: Lang = "en"): Promise<void> {
   const { mine, theirs } = chat.chats();
@@ -96,9 +96,9 @@ export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | 
   type Entry = vscode.QuickPickItem & { go?: () => unknown };
   const pick = await vscode.window.showQuickPick<Entry>([
     { label: `$(add) ${t(lang, "newTab")}`, go: () => chat.newChat() },
-    ...part(t(lang, "chatsMine"), mine.map((c) => ({ label: `$(comment) ${c.title}`,
+    ...[true, false].flatMap((open) => part(t(lang, open ? "chatsOpen" : "chatsArchived"), mine.filter((c) => c.open === open).map((c) => ({ label: `$(${open ? "comment-discussion" : "archive"}) ${c.title}`,
       description: [basename(c.cwd), c.people && t(lang, "shareWith", { people: c.people })].filter(Boolean).join(" · "),
-      detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, go: () => chat.open(c.file) }))),
+      detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, go: () => chat.open(c.file) })))),
     ...part(t(lang, "sharedTitle"), theirs.map((c) => ({ label: `$(account) ${c.name}`, description: c.owner,
       detail: t(lang, c.writes ? "chatsWrite" : "chatsRead"), go: () => chat.openShared(c.file) }))),
   ], { placeHolder: t(lang, "historyPlaceholder"), matchOnDescription: true });

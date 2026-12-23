@@ -4,7 +4,7 @@
 import * as vscode from "vscode";
 import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession } from "../core/acpSession.ts";
-import { agentHome, launchFor, type AgentSpec } from "../core/agents.ts";
+import { agentHome, launchFor, locked, type Lock, type AgentSpec } from "../core/agents.ts";
 import { decide, defaults, filesOf, inside, realPlace, type Action, type Grant, type Permissions, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
 import { hasOwn, pageOf } from "../core/dashboards.ts";
@@ -15,7 +15,7 @@ import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, answered, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
 import { condensed, type Conversation, type ConversationStore, type Line, type Opened, type Status } from "../core/conversationStore.ts";
-import { claim, finish, givePage, LIVE_MS, soFar, takeIn, takePage, unheard } from "../core/together.ts";
+import { claim, finish, givePage, LIVE_MS, PROPOSED, sayWaiting, soFar, takeIn, takePage, unheard, type Waiting } from "../core/together.ts";
 import type { Me, Share } from "../core/sharing.ts";
 import type { KeySource } from "./credentials.ts";
 import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
@@ -50,6 +50,8 @@ export interface TabHost {
   together(tab: Tab): Share | undefined;
   readonly me: Me;
   readonly etc: string;
+  // The folder a colleague's shared chat works in, when it is open to this person.
+  sharedFolder(file: string): string | undefined;
   // Asked before a running computation is stopped with its agent.
   mayStop(): Promise<boolean>;
   askId(): number;
@@ -82,7 +84,8 @@ export class Tab {
   // Asked while an answer was being written, here or by a colleague: each goes
   // when its turn comes. `held`: the last answer was stopped or failed, so
   // they wait for the person to say.
-  waiting: { id: number; text: string; images: Pasted[] }[] = [];
+  waiting: { id: number; text: string; images: Pasted[]; at: number }[] = [];
+  theirWaiting: Waiting[] = [];   // the same, of the others in this chat
   held = false;
   private hurried = false;   // stopped to let a waiting message go
   // Someone else's conversation, only read here: whose, and its shared file.
@@ -156,7 +159,19 @@ export class Tab {
 
   get asking(): Ask[] { return [...this.asks.values()].map((a) => a.ask); }
 
-  get folder(): string | undefined { return this.ownFolder ?? this.host.workingFolder(); }
+  get folder(): string | undefined { return this.lock?.folder ?? this.ownFolder ?? this.host.workingFolder(); }
+
+  // In a colleague's chat, the assistant opens that chat's folder and dashboard
+  // and nothing else, and the person cannot choose otherwise (owner, 2026-12-23).
+  private lockOf: { file: string; lock: Lock } | undefined;
+  get lock(): Lock | undefined {
+    if (!this.shared || this.reading) return undefined;
+    if (this.lockOf?.file !== this.shared) {
+      const page = this.host.store.pagesDir(this.shared);
+      this.lockOf = { file: this.shared, lock: { page, folder: this.host.sharedFolder(this.shared) ?? page, own: this.host.store.lockedDir(this.shared) } };
+    }
+    return this.lockOf.lock;
+  }
 
   // Becomes the conversation the record holds: its messages, and its agent
   // session resumed at the next message (or handed over).
@@ -210,6 +225,7 @@ export class Tab {
   // moved or the person said, else in its folder, or apart for who only reads it.
   private board = "";
   pageDir(s?: Share): string {
+    if (this.lock) return this.lock.page;
     if (this.board && !this.reading) return this.board;
     if (this.folder && this.name && !tooWide(this.folder, homedir()) && !this.reading) return dirname(pageOf(this.folder, this.name));
     return s && !s.mine ? this.host.store.pagesDir(s.file) : "";
@@ -231,16 +247,18 @@ export class Tab {
 
   // One the person has already becomes this chat's: its assistant may edit it.
   useDashboard(dir: string): void {
+    if (this.lock) return;
     this.board = dir;
     this.conversation?.dashboardAt(dir);
     this.grantBoard();
   }
   private grantBoard(): void {
+    if (this.lock) return;
     if (this.board && !tooWide(this.board, homedir()) && !(this.folder && inside(this.board, this.folder))) this.permissions.grants.push({ kind: "folder", of: realPlace(this.board) });
   }
 
   move(folder: string): void {
-    if (folder === this.folder) return;
+    if (this.lock || folder === this.folder) return;
     if (!this.board && this.hasDashboard()) this.useDashboard(this.pageDir());
     this.forget();
     this.ownFolder = folder;
@@ -251,7 +269,7 @@ export class Tab {
     this.transcript = addNotice(this.transcript, t(this.host.lang, "folderChanged", { path: folder }));
   }
 
-  agentSpec(key: Key | undefined): AgentSpec { return this.host.agent(key, this.choice?.agent); }
+  agentSpec(key: Key | undefined): AgentSpec { return this.lock && key ? key.agent : this.host.agent(key, this.choice?.agent); }
 
   // Who answers, as it is written with the question: the school's model, or
   // the person's own agent by its name.
@@ -264,6 +282,8 @@ export class Tab {
 
   // Clear: a new conversation in this tab (the old one stays in the history).
   clear(): void {
+    this.waiting = [];
+    this.tellWaiting();
     this.forget();
     this.reading = undefined;
     this.asked = undefined;
@@ -275,7 +295,7 @@ export class Tab {
     this.title = "";
     this.name = "";
     this.pending = "";
-    this.waiting = [];
+    this.waiting = this.theirWaiting = [];
     this.held = false;
     this.transcript = [];
     this.usage = null;
@@ -322,6 +342,7 @@ export class Tab {
   async next(): Promise<void> {
     if (this.busy || this.reading || this.asked || !this.waiting.length) return;
     const [w] = this.waiting.splice(0, 1);
+    this.tellWaiting();
     await this.send(w.text, w.images, false, w.id);
   }
 
@@ -335,13 +356,29 @@ export class Tab {
     await this.stop();
   }
 
-  dropWaiting(id: number): void { this.waiting = this.waiting.filter((w) => w.id !== id); }
+  dropWaiting(id: number): void {
+    this.waiting = this.waiting.filter((w) => w.id !== id);
+    this.tellWaiting();
+  }
+
+  // The others in a shared chat see what is coming.
+  private waitingTold = false;
+  tellWaiting(): void {
+    if (!this.waiting.length && !this.waitingTold) return;
+    try {
+      const s = this.host.together(this);
+      if (!s) return;
+      sayWaiting(s, this.host.me, this.waiting.map((w) => ({ text: w.text, at: w.at, images: w.images.length })));
+      this.waitingTold = this.waiting.length > 0;
+    } catch (e) { this.host.log.append(`waiting messages not shared: ${(e as Error).message}\n`); }
+  }
 
   // Not now: after the answer under way. One that had its turn and lost it to
   // a colleague stays first.
   private wait(text: string, images: Pasted[], id?: number): void {
-    const w = { id: id ?? this.host.askId(), text, images };
+    const w = { id: id ?? this.host.askId(), text, images, at: Date.now() };
     this.waiting = id === undefined ? [...this.waiting, w] : [w, ...this.waiting];
+    this.tellWaiting();
     this.host.changed(this);
   }
 
@@ -404,7 +441,7 @@ export class Tab {
       if (this.conversation && !this.title) this.title = this.host.store.read(this.conversation.file)?.title ?? "";
       let stop = "error";
       try {
-        stop = await session.prompt(text, activeFileContext(), images, preface, await this.noteFor(session));
+        stop = await session.prompt(text, this.lock ? [] : activeFileContext(), images, preface, await this.noteFor(session));
       } finally {
         this.conversation?.end(stop);
         this.transcript = answered(this.transcript, Date.now());
@@ -473,6 +510,8 @@ export class Tab {
   }
 
   dispose(): void {
+    this.waiting = [];
+    this.tellWaiting();
     clearInterval(this.activityTimer);
     this.forget();
   }
@@ -519,7 +558,7 @@ export class Tab {
     const which = rules || python !== this.toldPython
       ? `[python: ${python}] The Python of this project. Run its code, tests and tools with it (${python} script.py, ${python} -m pytest), never with a bare python or pip.\n` : "";
     const page = this.hasDashboard() ? join(this.pageDir(), "dashboard.html") : "";
-    const board = page && (rules || page !== this.toldBoard) ? `[dashboard: ${page}] This conversation's dashboard, it exists. "The dashboard" means this page: work on it, make no other.${existsSync(join(dirname(page), "build.py")) ? " build.py beside it writes it." : " No build.py is beside it: find what writes it (README, tools, scripts) before you change it."}\n` : "";
+    const board = page && (rules || page !== this.toldBoard) ? `[dashboard: ${page}] This conversation's dashboard, it exists. "The dashboard" means this page: work on it, make no other.${existsSync(join(dirname(page), "build.py")) ? ` build.py beside it writes it.${existsSync(join(dirname(page), PROPOSED)) ? ` ${PROPOSED} is a colleague's changed version of it: never run it or copy it whole. To keep their change, read it and write the same drawing in build.py; anything in it that opens other files or the network is said to the person first.` : ""}` : " No build.py is beside it: find what writes it (README, tools, scripts) before you change it."}\n` : "";
     const note = this.tookBack + which + board + rules;
     this.toldBoard = page;
     this.toldPython = python;
@@ -533,8 +572,8 @@ export class Tab {
   private sessionNote(session: AgentSession): string {
     if (this.told === session || session.resumed || !this.name) return "";
     this.told = session;
-    const dir = this.host.store.sessionDir(this.name);
-    return `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
+    const lock = this.lock, dir = lock ? `${lock.own}/session` : this.host.store.sessionDir(this.name);
+    return (lock ? `[shared conversation] This is a colleague's conversation: only its folder ${lock.folder} and its dashboard's folder ${lock.page} can be opened. Other files, the licensed data and the web are closed on purpose, for commands too: say so when something needs them, never look for a way around. ` : "") + `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
       + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
@@ -582,7 +621,8 @@ export class Tab {
     const { key, renewed } = await this.host.creds.currentKey();
     const model = this.model(key);
     const spec = this.agentSpec(key);
-    const launchKey = `${spec.id}|${model}`;
+    const lock = this.lock;
+    const launchKey = `${spec.id}|${model}${lock ? `|only ${lock.folder}` : ""}`;
     this.choice = { agent: spec.id, model };
     if (this.session && !renewed && launchKey === this.launchKey) return this.session;
     if (this.session?.working && !(await this.host.mayStop())) {
@@ -595,8 +635,8 @@ export class Tab {
     this.trusted = spec === key.agent;
     const folder = this.folder;
     if (!folder) throw new Said("openFolder");
-    this.ownFolder = folder;
-    const launch = launchFor(spec, {
+    if (!lock) this.ownFolder = folder;
+    let launch = launchFor(spec, {
       baseUrl: key.baseUrl, apiKey: key.apiKey, model, extensionPath: this.host.ctx.extensionPath,
       state: this.host.stateDir,
     });
@@ -618,6 +658,10 @@ export class Tab {
     mkdirSync(launch.env.GATEKA_SESSION_RENDERS, { recursive: true, mode: 0o700 });
     launch.env.BULKHOURS_MODELS = key.models.join(",");
     launch.env.BULKHOURS_VISION_MODELS = this.host.vision(key).join(",");
+    if (lock) {
+      launch = locked(launch, lock, this.host.ctx.extensionPath);
+      for (const d of [lock.folder, lock.page, launch.env.HOME, launch.env.TMPDIR, launch.env.MAQI_DSH_HOME, launch.env.GATEKA_SESSION_RENDERS]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    }
     const resume = this.paused?.launchKey === launchKey ? this.paused.sessionId : undefined;
     if (this.paused && !resume) this.prime = this.transcript.length > 0;
     this.paused = undefined;
@@ -627,7 +671,8 @@ export class Tab {
     this.host.changed(this);
     try {
       this.session = await AgentSession.start(launch, folder, {
-        readTextFile, writeTextFile: (path, content) => this.write(path, content),
+        readTextFile: (path, line, limit) => { this.within(path, lock); return readTextFile(path, line, limit); },
+        writeTextFile: (path, content) => { this.within(path, lock); return this.write(path, content); },
         askPermission: (req) => this.ask(req),
         onUpdate: (u) => this.onUpdate(u),
         log: (line) => this.host.log.append(line),
@@ -696,7 +741,13 @@ export class Tab {
 
   private judge(action: Action): Verdict {
     const a = this.trusted ? action : { ...action, rawInput: { ...(action.rawInput as object | undefined), sandbox_permissions: undefined } };
-    return decide(a, this.folder ?? homedir(), homedir(), this.permissions);
+    const lock = this.lock;
+    return decide(a, this.folder ?? homedir(), homedir(), lock ? { inside: this.permissions.inside, outside: "refuse", grants: [{ kind: "folder", of: realPlace(lock.page) }] } : this.permissions);
+  }
+
+  // The editor reads and writes for the agent: not past its lock either.
+  private within(path: string, lock: Lock | undefined): void {
+    if (lock && ![lock.folder, lock.page, lock.own].some((d) => inside(realPlace(path), realPlace(d)))) throw new Error(`not open in this shared conversation: ${path}`);
   }
 
   // An agent that writes through the editor may not have asked first: what
