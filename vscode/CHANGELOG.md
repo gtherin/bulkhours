@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.2 — 2026-12-23
+
+- MaQI in JupyterLab: the empty panel says that questions asked there are recorded, as the chat it replaces said.
+
 ## 1.8.1 — 2026-12-23
 
 - MaQI in JupyterLab: the chat shows behind JupyterHub, which forbids opening a person's server in a frame. JupyterLab reads the page and draws it; the rule stays.

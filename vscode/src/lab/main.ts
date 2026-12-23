@@ -79,7 +79,10 @@ function forLab(html: string): string {
     menu: [["history", lang === "fr" ? "Tous les chats" : "All chats"], ["rename", lang === "fr" ? "Renommer le chat" : "Rename chat"],
       ["links", lang === "fr" ? `Liens ${school.title}` : `${school.title} links`], ["restart", lang === "fr" ? "Redémarrer l'assistant" : "Restart the assistant"]],
     version: `${school.title} ${manifest.version}`, lost: lang === "fr" ? "Connexion perdue, nouvel essai…" : "Connection lost, trying again…" };
-  return html.replace("img-src data:;", "img-src data:; connect-src 'self';")
+  // The Jupyter server records what is asked (maqi_lab/chat.py): said where one starts.
+  const inJson = (s: string) => JSON.stringify(s).slice(1, -1).replace(/</g, "\\u003c");
+  const empty = MESSAGES[lang].emptyChat, recorded = lang === "fr" ? "Vos questions ici sont enregistrées pour que l'équipe puisse aider." : "Your questions here are recorded so the team can help.";
+  return html.replace(inJson(empty), () => inJson(`${empty} ${recorded}`)).replace("img-src data:;", "img-src data:; connect-src 'self';")
     .replace("</head>", `<link rel="stylesheet" href="media/lab.css"></head>`)
     .replace(`<script nonce="${nonce}" src=`, `<script type="application/json" id="labwords">${JSON.stringify(words).replace(/</g, "\\u003c")}</script><script nonce="${nonce}" src="media/lab.js"></script><script nonce="${nonce}" src=`);
 }
