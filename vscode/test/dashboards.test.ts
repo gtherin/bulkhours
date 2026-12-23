@@ -28,6 +28,18 @@ test("a folder's dashboards: dashboards/, one level down, and the project's own 
   assert.deepEqual(dashboardsIn(join(project, "src")), []);
 });
 
+test("a page is a dashboard, and comes before an app of the same name", () => {
+  const top = mkdtempSync(join(tmpdir(), "page-"));
+  const add = (path: string, text = "") => { mkdirSync(join(top, path, ".."), { recursive: true }); writeFileSync(join(top, path), text); };
+  add("dashboards/a.html"); add("dashboards/a.py", ST);
+  add("dashboards/b/b.html"); add("dashboards/b/app.py", ST); add("dashboards/b/page.html");
+  add("dashboards/c/index.html"); add("dashboards/d/page.html");
+  const files = (dir: string) => dashboardsIn(dir).map((d) => [d.name, d.kind, d.file.slice(top.length + 12)]);
+  const b = ["b", "page", "b/b.html"];
+  assert.deepEqual(files(top), [["a", "page", "a.html"], b, ["c", "page", "c/index.html"]]);
+  assert.deepEqual(files(join(top, "dashboards/b")), [b]);
+});
+
 test("both kinds are served on this machine only, and only to who holds the secret, which never shows in the arguments", () => {
   const st = commandFor({ name: "a", file: "/p/a.py", kind: "streamlit" }, 5000, "hub.example", { python: "/v/python" }, "S3");
   assert.equal(st.command, "/v/python");

@@ -1,14 +1,16 @@
 // The dashboards of a working folder, started and stopped from the chat
 // (owner, 2026-12-23: "a chat should have a working dir... and have the
-// dashboards buttons"). No VS Code here: the panel opens the address.
+// dashboards buttons"). By default a page, one .html file with its data in it
+// and no server (owner, same day: "i dont want a streamlit"); a Streamlit or
+// marimo app is served. No VS Code here: the panel opens the page or address.
 import { randomBytes } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isMarimo } from "./render.ts";
 
-export type Kind = "streamlit" | "marimo";
+export type Kind = "page" | "streamlit" | "marimo";
 export type Dashboard = { name: string; file: string; kind: Kind };
 export type State = "stopped" | "starting" | "running";
 export type Tools = { python: string; marimo?: string };
@@ -30,13 +32,45 @@ function read(file: string, name: string): Dashboard[] {
 
 const appOf = (dir: string): Dashboard[] => APP_FILES.flatMap((f) => read(join(dir, f), basename(dir))).slice(0, 1);
 
-// dashboards/<name>.py and dashboards/<name>/app.py (the folder itself when
-// it is the one named dashboards), then the project's own app.py.
+// A dashboard's own folder: its page if it has one, else its app.
+function ownOf(dir: string): Dashboard[] {
+  const name = basename(dir);
+  const file = [`${name}.html`, "index.html"].map((f) => join(dir, f)).find((f) => existsSync(f));
+  return file ? [{ name, file, kind: "page" }] : appOf(dir);
+}
+
+// dashboards/<name>.html or .py and dashboards/<name>/ (the folder itself when
+// it is the one named dashboards), then the project's own app.py - or its
+// page, when the folder is one dashboard's own.
 export function dashboardsIn(folder: string): Dashboard[] {
   const home = basename(folder) === "dashboards" ? folder : join(folder, "dashboards");
   const entries = existsSync(home) ? readdirSync(home, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")) : [];
-  const kept = entries.flatMap((e) => e.name.endsWith(".py") ? read(join(home, e.name), e.name.slice(0, -3)) : appOf(join(home, e.name)));
-  return [...kept, ...(home === folder ? [] : appOf(folder))].sort((a, b) => a.name.localeCompare(b.name));
+  const pages = new Set(entries.filter((e) => e.name.endsWith(".html")).map((e) => e.name.slice(0, -5)));
+  const kept = entries.flatMap((e): Dashboard[] => {
+    const file = join(home, e.name), name = e.name.replace(/\.(html|py)$/, "");
+    if (e.name.endsWith(".html")) return [{ name, file, kind: "page" }];
+    if (pages.has(name)) return [];
+    return e.name.endsWith(".py") ? read(file, name) : ownOf(file);
+  });
+  const own = basename(dirname(folder)) === "dashboards" ? ownOf : appOf;
+  return [...kept, ...(home === folder ? [] : own(folder))].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// A conversation's own dashboard: dashboards/<its name>/, begun from the
+// examples of media/dashboard at its first opening. Kept once there.
+const BUILD_MS = 60_000;
+export const pageOf = (folder: string, name: string): string => join(folder, "dashboards", name, `${name}.html`);
+export async function ownPage(folder: string, name: string, title: string, starter: string, python: string): Promise<string> {
+  const page = pageOf(folder, name), dir = dirname(page), build = join(dir, "build.py");
+  if (existsSync(page)) return page;
+  if (!existsSync(build)) {
+    cpSync(starter, dir, { recursive: true, force: false });
+    const template = join(dir, "page.html"), text = title.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"));
+    writeFileSync(template, readFileSync(template, "utf8").replaceAll("Dashboard title", () => text));
+  }
+  await new Promise<void>((resolve, reject) => execFile(python, [build], { cwd: folder, timeout: BUILD_MS }, (e, _out, said) =>
+    (e ? reject(new Error(said.trim().split("\n").slice(-6).join("\n") || e.message)) : resolve())));
+  return page;
 }
 
 // Served on this machine only, and only to who holds its secret: every
