@@ -1,0 +1,10 @@
+.people { display: inline-flex; align-items: center; gap: 2px; }
+.people:empty { display: none; }
+.people button { font: inherit; cursor: pointer; }
+.people .plus { width: 22px; height: 22px; margin-right: 2px; padding: 0; border-radius: 50%; border: 1px dashed var(--muted); color: var(--muted); background: none; font-size: 1.1em; line-height: 1; }
+.people .plus:hover { color: var(--accent); border-color: var(--accent); }
+.people .face { position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: none; }
+.people .face img, .people .face b { box-sizing: border-box; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--accent); display: grid; place-items: center; }
+.people .face b { font-size: .72em; font-weight: 600; color: var(--vscode-foreground); background: var(--surface); }
+.people .face i { position: absolute; right: -2px; bottom: -3px; width: 13px; height: 13px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); background: var(--behind); }
+.people .face svg { width: 10px; height: 10px; fill: currentColor; }

@@ -1,6 +1,6 @@
 {
   "view.assistant": "Assistant",
-  "command.newChat": "Nouvelle conversation",
+  "command.newChat": "Nouvelle conversation, ou en ouvrir une",
   "command.signIn": "Se connecter",
   "command.signOut": "Se déconnecter",
   "command.pickAgent": "Choisir l'agent",

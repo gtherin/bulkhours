@@ -16,7 +16,7 @@ const disposable = { dispose() {} };
 let viewOptions: any;
 mock.module("vscode", {
   namedExports: {
-    EventEmitter, ThemeColor, StatusBarAlignment: { Right: 2 },
+    EventEmitter, ThemeColor, QuickPickItemKind: { Separator: -1 }, StatusBarAlignment: { Right: 2 },
     window: {
       createOutputChannel: () => ({ append() {}, dispose() {} }),
       createStatusBarItem: () => { const b: any = { shown: false, show() { b.shown = true; }, hide() { b.shown = false; }, dispose() {} }; bars.push(b); return b; },
@@ -36,10 +36,10 @@ mock.module("vscode", {
   },
 });
 (globalThis as any).__SCHOOL__ = { id: "ipsa", name: "IPSA", accent: "#c8102e", signInUrl: "https://a", keyUrl: "https://b", creditsUrl: "https://c" };
-const { activate, pickAgent, deactivate, showMeter } = await import("../src/vscode/extension.ts");
+const { activate, chats, pickAgent, deactivate, showMeter } = await import("../src/vscode/extension.ts");
 
 test("activation registers the panel, the sign-in link and its commands", () => {
-  const ctx: any = { subscriptions: [], secrets: {}, extension: { id: "bulkhours.bulkhours-ipsa", packageJSON: { version: "0.1.9" } },
+  const ctx: any = { subscriptions: [], secrets: {}, extensionPath: "/ext", extension: { id: "bulkhours.bulkhours-ipsa", packageJSON: { version: "0.1.9" } },
     globalState: { get: () => Date.now(), update: async () => {} } };      // checked today: no update look
   activate(ctx);
   deactivate();
@@ -93,4 +93,20 @@ test("the status bar shows the budget, amber from 80 %, red when spent, hidden w
   assert.equal(b.backgroundColor.id, "statusBarItem.errorBackground");
   showMeter(b, undefined, "en");
   assert.equal(b.shown, false);
+});
+
+test("+ offers a new chat, one's own with who is in them, and those shared with whose they are", async () => {
+  const done: string[] = [];
+  const view = (mine: any[], theirs: any[]): any => ({ newChat: () => done.push("new"), open: async (f: string) => { done.push(f); }, openShared: (f: string) => { done.push(f); }, chats: () => ({ mine, theirs }) });
+  const before = offered.length;
+  await chats(view([], []));
+  assert.deepEqual([done, offered.length], [["new"], before], "nothing else to open: no list");
+  const full = view([{ file: "/m", title: "Ports", cwd: "/home/g/ports", updated: 0, questions: 2, model: "fast", people: "carla (can write)" }], [{ file: "/t", name: "hackathon3", owner: "ann", writes: true }]);
+  quickPick = (items) => items[0]; await chats(full);
+  assert.deepEqual(offered.at(-1)!.map((i: any) => [i.label, i.description]), [["$(add) New chat", undefined], ["Your chats", undefined],
+    ["$(comment) Ports", "ports · shared with carla (can write)"], ["Shared with you", undefined], ["$(account) hackathon3", "ann"]]);
+  quickPick = (items) => items[2]; await chats(full);
+  quickPick = (items) => items[4]; await chats(full);
+  quickPick = () => undefined; await chats(full);
+  assert.deepEqual(done, ["new", "new", "/m", "/t"]);
 });

@@ -12,7 +12,8 @@ import type { KeySource } from "./credentials.ts";
 import { starterOf, Tab, type Pasted, type TabHost } from "./tab.ts";
 import { pythonFor } from "./python.ts";
 import { avatarData, type FileRef } from "../core/fileLinks.ts";
-import { showLink, showPage } from "./renderEditor.ts";
+import type { PageState } from "../core/render.ts";
+import { showLink, showPage, tellPages, type PageSharing } from "./renderEditor.ts";
 import { userInfo } from "node:os";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -97,6 +98,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
               lang: Lang = "en", meter: (c: Credits | undefined) => void = () => {}, idleMs = IDLE_MS) {
     this.ctx = ctx;
     this.school = school;
+    this.sharing = { media: join(ctx.extensionPath, "media"), accent: school.accent, of: (file) => this.pageState(file),
+      ask: (file, name) => this.shareItem({ kind: "dashboard", name, file: realPlace(file) }) };
     this.creds = creds;
     this.log = log;
     this.lang = lang;
@@ -225,6 +228,25 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     return [...found.values()].sort((x, y) => y.updated - x.updated);
   }
 
+  // What + offers: this person's chats and who is in them, then those shared
+  // with them. One they already write in is listed once, as its owner's.
+  chats(): { mine: (Summary & { people: string })[]; theirs: { name: string; owner: string; file: string; writes: boolean }[] } {
+    const { shares } = this.sharedNow(true), theirs = shares.filter((s) => !s.mine && s.kind === "chat");
+    const joined = new Set(theirs.map((s) => this.store.joined(s.file)));
+    return {
+      mine: this.conversations().filter((c) => !joined.has(c.file)).map((c) => ({ ...c,
+        people: shares.filter((s) => s.mine && s.source === realPlace(c.file)).map((s) => this.namesOf(s.people, s.group, s.writers)).join(", ") })),
+      theirs: theirs.map((s) => ({ name: s.name, owner: s.owner, file: s.file, writes: mayWrite(s, this.me.username) })),
+    };
+  }
+
+  // Only one the list offered: the panel never names a file of its own.
+  openShared(file: string): void {
+    const s = this.sharedNow(true).shares.find((x) => !x.mine && x.file === file);
+    if (s?.kind === "chat") return this.openChat(s);
+    if (s) showPage(s.file, this.lang, this.sharing, `${s.name} · ${s.owner}`);
+  }
+
   // Where a new conversation begins: the last folder chosen, else the open one.
   workingFolder(): string | undefined {
     const chosen = this.ctx.workspaceState?.get<string>(WORKING_FOLDER);
@@ -277,7 +299,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     if (!tab.folder || tooWide(tab.folder, homedir())) return;
     const name = tab.claimName();
     try {
-      showPage(await ownPage(tab.folder, name, tab.title || name, starterOf(this.ctx), await this.python(tab.folder)), this.lang, name);
+      showPage(await ownPage(tab.folder, name, tab.title || name, starterOf(this.ctx), await this.python(tab.folder)), this.lang, this.sharing, name);
     } catch (e) {
       tab.failed(t(this.lang, "dashboardFailed", { name, message: (e as Error).message }), true);
     }
@@ -290,7 +312,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     if (stop) return this.dashboards.stop(file);
     const d = this.dashboardsOf(tab, true).find((x) => x.file === file);
     if (!d) return;
-    if (d.kind === "page") return showPage(d.file, this.lang, d.name);
+    if (d.kind === "page") return showPage(d.file, this.lang, this.sharing, d.name);
     const port = await freePort();
     const external = (p: number) => vscode.env.asExternalUri(vscode.Uri.parse(`http://localhost:${p}/`));
     const address = await external(port);
@@ -433,14 +455,27 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   // Who the shown chat is shared with, said on its button all along: what is
   // written later goes to them too.
-  private chatSharedWith(tab: Tab): { name: string; label: string; writes: boolean; avatar: string }[] {
+  private chatSharedWith(tab: Tab): PageState["people"] {
     const file = tab.conversation && realPlace(tab.conversation.file), theirs = this.theirsIn(tab);
+    return this.peopleIn(theirs, file || "");
+  }
+
+  // In a colleague's share: its owner, then the others. In one's own: who it went to.
+  private peopleIn(theirs: Share | undefined, file: string): PageState["people"] {
     const others = (s: Share) => [...new Set([...s.people, ...s.writers])].filter((who) => who !== this.me.username).map((who) => {
       const writes = s.writers.includes(who), name = this.namesOf([who], s.group);
       return { name: who === EVERYONE ? s.group : who, label: t(this.lang, writes ? "canWrite" : "canRead", { who: name }), writes, avatar: who === EVERYONE ? "" : this.pictureOf(who) };
     });
     if (theirs) return [{ name: theirs.owner, label: t(this.lang, "isOwner", { who: theirs.owner }), writes: true, avatar: this.pictureOf(theirs.owner) }, ...others(theirs)];
-    return (file ? this.sharedNow().shares.filter((s) => s.mine && s.source === file) : []).flatMap(others);
+    return this.sharedNow().shares.filter((s) => file && s.mine && s.source === file).flatMap(others);
+  }
+
+  // A page's own + and people, asked and changed as the chat's.
+  private readonly sharing: PageSharing;
+  private pageState(file: string): PageState {
+    const { groups, shares } = this.sharedNow(), theirs = shares.find((s) => !s.mine && s.file === file);
+    return { people: this.peopleIn(theirs, realPlace(file)), add: !theirs && groups.length ? t(this.lang, "sharePage") : "",
+      hint: t(this.lang, theirs ? "pageTheirs" : "pageMine"), fixed: Boolean(theirs) };
   }
 
   // The colleague's shared chat this tab shows, to read or to write in.
@@ -486,7 +521,10 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   private async share(tab: Tab, what: "chat" | "page"): Promise<void> {
     const item: Item | undefined = what === "page" ? await this.pickPage(tab)
       : tab.conversation && { kind: "chat", name: tab.title || tab.name, file: realPlace(tab.conversation.file) };
-    if (!item) return;
+    if (item) await this.shareItem(item);
+  }
+
+  private async shareItem(item: Item): Promise<void> {
     const { groups, shares } = this.sharedNow(true);
     const known = shares.filter((s) => s.mine && s.source === item.file);
     const everyone = [...new Set(groups.flatMap((g) => g.people))].sort();
@@ -523,7 +561,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     const answer = await vscode.window.showWarningMessage(t(this.lang, chat ? "shareChatSure" : "shareSure", said),
       { modal: true, detail: (writers.length ? `${t(this.lang, "shareWritersSay", { who: this.namesOf(writers, said.group) })}\n\n` : "") + t(this.lang, chat ? "shareChatDetail" : "shareDetail", said) }, yes, look);
     if (answer === look && chat) await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: "markdown", content: withoutKeys(plain(all)) }), { preview: true });
-    else if (answer === look) showPage(item.file, this.lang, item.name);
+    else if (answer === look) showPage(item.file, this.lang, this.sharing, item.name);
     return answer === yes;
   }
 
@@ -671,13 +709,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       case "folder": return this.pickFolder();
       case "permissions": return this.setPermissions(tab, m);
       case "share": return this.share(tab, m.what === "page" ? "page" : "chat");
-      case "openShared": {
-        // Only one the list offered: the panel never names a file of its own.
-        const s = this.sharedNow(true).shares.find((x) => !x.mine && x.file === m.file);
-        if (s?.kind === "chat") return this.openChat(s);
-        if (s) showPage(s.file, this.lang, `${s.name} · ${s.owner}`);
-        return;
-      }
+      case "openShared": return this.openShared(m.file);
       case "continueShared": return this.continueShared(tab);
       case "joinShared": return this.joinShared(tab);
       case "ownDashboard": return this.ownDashboard(tab);
@@ -696,7 +728,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
         {
           const page = this.rendersOf(this.active, true).find((r) => r.file === m.file);
           if (page?.url) await showLink(page.url);
-          else if (page) showPage(page.file, this.lang);
+          else if (page) showPage(page.file, this.lang, this.sharing);
         }
         return;
       case "openConversation":
@@ -897,6 +929,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     const key = this.creds.known();
     const tab = this.active;
     this.strip = this.stripOf();
+    tellPages(this.sharing);
     await this.view?.webview.postMessage({
       type: "state", transcript: tab.transcript, busy: tab.busy, starting: tab.starting,
       signedIn: await this.creds.signedIn(), interactive: this.creds.interactive, canPasteCode: Boolean(this.creds.signInWithCode), model: tab.model(key), models: key?.models ?? [],
@@ -976,13 +1009,15 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
   "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "linksTitle", "recentTitle", "questionsCount", "pasteCode", "rendersTitle", "runPending", "pendingHint",
-  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "sharePage", "sharePageHint", "shareChat", "sharedTitle", "shareWith", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn",
+  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "sharePage", "sharePageHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn",
   "permissions", "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 
 function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, lang: Lang): string {
   const css = webview.asWebviewUri(vscode.Uri.joinPath(media, "chat.css"));
   const js = webview.asWebviewUri(vscode.Uri.joinPath(media, "chat.js"));
+  const peopleCss = webview.asWebviewUri(vscode.Uri.joinPath(media, "people.css"));
+  const peopleJs = webview.asWebviewUri(vscode.Uri.joinPath(media, "people.js"));
   const md = webview.asWebviewUri(vscode.Uri.joinPath(media, "markdown.js"));
   const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   // Raw: the panel fills in its own placeholders ({ago}, {cost}).
@@ -994,7 +1029,7 @@ function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, l
   const data = JSON.stringify(words).replace(/</g, "\\u003c");
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; img-src data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head>
+<link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${peopleCss}"></head>
 <body>
 <nav id="tabs" role="tablist" hidden></nav>
 <div id="folder" hidden></div>
@@ -1010,5 +1045,5 @@ function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, l
 <div id="meters" class="meters" hidden><span id="budget" class="m" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6"/></svg><span class="txt"></span></span>
 <span id="context" class="m"><svg class="ring" viewBox="0 0 16 16" aria-hidden="true" hidden><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6"/></svg><span class="txt"></span></span>
 <span class="spacer"></span><button type="button" id="compact" class="link"></button><button type="button" id="clear" class="link"></button></div>
-<script nonce="${nonce}" src="${md}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<script nonce="${nonce}" src="${md}"></script><script nonce="${nonce}" src="${peopleJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
 }

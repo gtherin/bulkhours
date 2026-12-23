@@ -57,7 +57,7 @@
   }
 
   // Only data:image URLs the extension built itself are ever drawn.
-  const picture = (src) => /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(src) ? `<img src="${src}" alt="">` : "";
+  const { people, face, picture, PENCIL } = globalThis.bhPeople;
 
   // Who asked, when it was not the person looking.
   function asker(e, s) {
@@ -164,22 +164,6 @@
   setInterval(drawActivity, 1000);
 
   // A new tab is the view's own + (the panel's title bar), not a second one here.
-  const PENCIL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.1 1.9a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1L6.3 12.7l-3.6.9.9-3.6zM10 4.1 4.9 9.2l-.4 1.5 1.5-.4L11.1 5.2z"/></svg>';
-
-  const EYE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M8 3C4.5 3 1.9 5.4 1 8c.9 2.6 3.5 5 7 5s6.1-2.4 7-5c-.9-2.6-3.5-5-7-5zm0 8.2A3.2 3.2 0 1 1 8 4.8a3.2 3.2 0 0 1 0 6.4zm0-1.4a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z"/></svg>';
-
-  // Who this chat is shared with, beside the person's own picture: a pen may
-  // write, an eye only reads. A click changes who, or stops.
-  const FACES = 4;
-  const initials = (name) => name.split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-  const face = (p) => picture(p.avatar) || `<b>${esc(initials(p.name))}</b>`;
-  function faces(people, theirs) {
-    const say = (list) => list.map((p) => p.label).join(", ");
-    const tip = (list) => esc(theirs ? `${say(list)}\n${W.joinedInHint}` : `${W.shareWith.replace("{people}", say(list))}\n${W.shareWithHint}`);
-    const one = (list, inside) => `<${theirs ? "span role=\"img\"" : "button type=\"button\""} class="face" title="${tip(list)}" aria-label="${esc(say(list))}">${inside}</${theirs ? "span" : "button"}>`;
-    const shown = people.length > FACES ? people.slice(0, FACES - 1) : people, rest = people.slice(shown.length);
-    return shown.map((p) => one([p], `${face(p)}<i>${p.writes ? PENCIL : EYE}</i>`)).join("") + (rest.length ? one(rest, `<b>+${rest.length}</b>`) : "");
-  }
 
   // -- the tabs: one per conversation, each running on its own. A dot marks a
   // tab whose agent works, a ! one that waits for the student's answer.
@@ -196,8 +180,7 @@
       + (x.id === s.tab && x.named ? `<button type="button" class="ren" title="${esc(W.renameTab)}" aria-label="${esc(W.renameTab)}">${PENCIL}</button>` : "")
       + `<button type="button" class="x" title="${esc(W.closeTab)}" aria-label="${esc(W.closeTab)}">×</button></span>`).join("")
       // + : this chat, shared with people.
-      + `<span class="end">` + (s.canShareChat && !s.reading ? `<button type="button" class="add" title="${esc(W.shareChat)}" aria-label="${esc(W.shareChat)}">+</button>` : "")
-      + faces(s.sharedWith, s.theirs)
+      + `<span class="end">` + people({ people: s.sharedWith, add: s.canShareChat && !s.reading ? W.shareChat : "", hint: s.theirs ? W.joinedInHint : W.shareWithHint, fixed: s.theirs })
       // The person, at the end of the strip: their picture opens the platform's links.
       + (s.avatar ? `<button type="button" class="me" title="${esc(W.linksTitle)}" aria-label="${esc(W.linksTitle)}">${picture(s.avatar)}</button>` : "") + `</span>`;
     strip.querySelectorAll(".tab").forEach((el) => {
@@ -209,9 +192,7 @@
       const ren = el.querySelector(".ren");
       if (ren) ren.onclick = () => renameTab(el, id);
     });
-    const add = strip.querySelector(".add");
-    if (add) add.onclick = () => vscode.postMessage({ type: "share", what: "chat" });
-    strip.querySelectorAll("button.face").forEach((el) => el.onclick = () => vscode.postMessage({ type: "share", what: "chat" }));
+    strip.querySelectorAll(".people button").forEach((el) => el.onclick = () => vscode.postMessage({ type: "share", what: "chat" }));
     const me = strip.querySelector(".me");
     if (me) me.onclick = () => vscode.postMessage({ type: "links" });
     strip.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });

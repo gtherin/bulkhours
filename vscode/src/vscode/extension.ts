@@ -56,12 +56,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
     chat,
     vscode.window.registerUriHandler(creds),
     vscode.window.registerWebviewViewProvider(id("chat"), chat, { webviewOptions: { retainContextWhenHidden: true } }),
-    vscode.commands.registerCommand(id("newChat"), () => chat.newChat()),
+    vscode.commands.registerCommand(id("newChat"), () => chats(chat, lang)),
     vscode.commands.registerCommand(id("signIn"), () => creds.signIn()),
     vscode.commands.registerCommand(id("signInWithCode"), () => creds.signInWithCode?.()),
     vscode.commands.registerCommand(id("signOut"), () => creds.signOut()),
     vscode.commands.registerCommand(id("pickAgent"), () => pickAgent(creds, chat, lang, school.prefix)),
-    vscode.commands.registerCommand(id("history"), () => history(chat, lang)),
+    vscode.commands.registerCommand(id("history"), () => chats(chat, lang)),
     vscode.commands.registerCommand(id("rename"), () => rename(chat, lang)),
     // Restarts the variant's own agent and panel, nothing else in the window.
     vscode.commands.registerCommand(id("restart"), () => chat.restart()),
@@ -85,16 +85,24 @@ export function activate(ctx: vscode.ExtensionContext): void {
   }
 }
 
-// The project's conversations, newest first; picking one reopens it.
-export async function history(chat: Pick<ChatView, "conversations" | "open">, lang: Lang = "en"): Promise<void> {
-  const list = chat.conversations();
-  if (!list.length) { void vscode.window.showInformationMessage(t(lang, "historyEmpty")); return; }
+// + : a new chat, or one to go on with: the person's own, newest first, then
+// those colleagues share, each with whose it is (owner, 2026-12-23). With no
+// other chat there is nothing to choose.
+export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | "openShared">, lang: Lang = "en"): Promise<void> {
+  const { mine, theirs } = chat.chats();
+  if (!mine.length && !theirs.length) return chat.newChat();
   const when = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
-  const pick = await vscode.window.showQuickPick(list.map((c) => ({
-    label: c.title, description: basename(c.cwd),
-    detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, file: c.file,
-  })), { placeHolder: t(lang, "historyPlaceholder"), matchOnDescription: true });
-  if (pick) await chat.open(pick.file);
+  const part = (label: string, items: Entry[]): Entry[] => (items.length ? [{ label, kind: vscode.QuickPickItemKind.Separator }, ...items] : []);
+  type Entry = vscode.QuickPickItem & { go?: () => unknown };
+  const pick = await vscode.window.showQuickPick<Entry>([
+    { label: `$(add) ${t(lang, "newTab")}`, go: () => chat.newChat() },
+    ...part(t(lang, "chatsMine"), mine.map((c) => ({ label: `$(comment) ${c.title}`,
+      description: [basename(c.cwd), c.people && t(lang, "shareWith", { people: c.people })].filter(Boolean).join(" · "),
+      detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, go: () => chat.open(c.file) }))),
+    ...part(t(lang, "sharedTitle"), theirs.map((c) => ({ label: `$(account) ${c.name}`, description: c.owner,
+      detail: t(lang, c.writes ? "chatsWrite" : "chatsRead"), go: () => chat.openShared(c.file) }))),
+  ], { placeHolder: t(lang, "historyPlaceholder"), matchOnDescription: true });
+  await pick?.go?.();
 }
 
 export async function rename(chat: Pick<ChatView, "rename" | "title">, lang: Lang = "en"): Promise<void> {
