@@ -3,7 +3,7 @@
 // agent is the real fake ACP agent from fixtures/, so the round trip is real.
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ const executed: string[] = [];
 let confirmAnswer: "yes" | "no" = "yes";
 const warned: string[] = [];
 let offered: any[] = [];
-let pickFrom: (items: any[]) => any = () => undefined;
+let pickFrom: (items: any[], o?: any) => any = () => undefined;
 let dialog: string | undefined;
 let unsavedFile = "";
 let pythonExtension: unknown;
@@ -45,7 +45,7 @@ mock.module("vscode", {
     },
     window: {
       get activeTextEditor() { return editor; },
-      showQuickPick: async (items: any[]) => { offered = items; return pickFrom(items); },
+      showQuickPick: async (items: any[], o: any) => { offered = items; return pickFrom(items, o); },
       showOpenDialog: async () => (dialog ? [{ fsPath: dialog }] : undefined),
       showWarningMessage: async (m: string, _o: unknown, ...choices: string[]) => { warned.push(m); return confirmAnswer === "yes" ? choices[0] : undefined; },
     },
@@ -965,6 +965,36 @@ test("each chat has its own dashboard: made from the examples at the first click
   assert.equal(readdirSync(join(folder, "dashboards")).length, 2, "another chat has another one");
   assert.deepEqual(p.last().dashboards, [{ name, file: page, state: "page" }]);
   delete settings.defaultInterpreterPath;
+});
+
+test("a page is shared with who was ticked, after a warning; nobody ticked ends it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bh-home-")), project = join(home, "p"), was = process.env.HOME;
+  mkdirSync(join(project, "dashboards"), { recursive: true });
+  mkdirSync(join(home, "shared/research"), { recursive: true });
+  writeFileSync(join(project, "dashboards/ports.html"), "<p>1</p>");
+  writeFileSync(join(home, "group"), `research:x:${statSync(home).gid}:carla,simon\n`);
+  process.env.HOME = home;
+  try {
+    const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", project]]) });
+    p.view.etc = home;
+    await p.send({ type: "ready" });
+    assert.equal(p.last().canShare, true);
+    const place = join(home, "shared/research/shared-dashboards");
+    let who = ["carla"];
+    pickFrom = (items, o) => (o.canPickMany ? items.filter((i: any) => who.includes(i.who)) : items[0]);
+    confirmAnswer = "no";
+    await p.send({ type: "share" });
+    assert.equal(existsSync(place), false, "nothing leaves before the yes");
+    confirmAnswer = "yes";
+    await p.send({ type: "share" });
+    assert.match(warned.at(-1)!, /Share "ports" with carla\?/);
+    const [dir] = readdirSync(place);
+    assert.deepEqual(JSON.parse(readFileSync(join(place, dir, "share.json"), "utf8")).people, ["carla"]);
+    assert.deepEqual(p.last().shared, [], "one's own is not listed as received");
+    who = [];
+    await p.send({ type: "share" });
+    assert.deepEqual(readdirSync(place), []);
+  } finally { process.env.HOME = was; pickFrom = () => undefined; confirmAnswer = "yes"; }
 });
 
 const project = () => mkdtempSync(join(tmpdir(), "bh-proj-"));

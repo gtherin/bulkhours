@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.54 — 2026-12-23
+
+- Share: a dashboard page can be shared, read only, with people of a group that has a folder in ~/shared. They find it under "Shared with you", always in its latest version; only its owner can change it or stop sharing it.
+
 ## 0.1.53 — 2026-12-23
 
 - Each chat has its own dashboard, one click away: an HTML page with an index of basic charts (line, bars, scatter, histogram, box, heatmap) on example data, which the assistant replaces with yours. Nothing to start; Streamlit and marimo stay for who asks for them.
