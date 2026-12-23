@@ -511,7 +511,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     const s = this.sharedNow().shares.find((x) => sameShare(x.file, file)), named = s && this.store.read(s.file)?.header.cwd;
     if (!s || !named || !canWorkIn(named)) return undefined;
     const real = realPlace(named), home = realPlace(homedir()), team = realPlace(join(homedir(), "shared"));
-    if (inside(real, home) || inside(home, real) || real === team) return undefined;
+    // Never a home, anyone's, nor all that a team shares.
+    if (inside(real, home) || inside(home, real) || dirname(real) === dirname(home) || real === team || dirname(real) === team) return undefined;
     const owner = accounts(this.etc).find((a) => a.name === s.owner)?.uid;
     return inside(real, team) || (owner !== undefined && statSync(real).uid === owner) ? real : undefined;
   }

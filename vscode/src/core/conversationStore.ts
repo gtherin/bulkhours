@@ -64,6 +64,9 @@ export type Line =
   | { t: "stop"; reason: string; at?: number }
   | ({ t: "session" } & Pick<Header, "agent" | "session" | "model">)
   | { t: "title"; title: string }
+  // When questions asked before records held it were asked and answered: the
+  // question's place, from 0, then the two times, from the agent's own log.
+  | { t: "dates"; of: [number, number, number?][] }
   | { t: "name"; name: string }
   // The person gave the conversation another working folder.
   | { t: "folder"; cwd: string }
@@ -366,6 +369,7 @@ export class ConversationStore {
   // `more`: lines shown after the file's own.
   read(file: string, more: Line[] = []): Opened | undefined {
     let header: Header | undefined;
+    const dates = new Map<number, { at: number; done?: number }>();
     let transcript: Transcript = [];
     let title = "";
     let name = "";
@@ -386,6 +390,7 @@ export class ConversationStore {
       else if (l.t === "turn") { turn = l.n; by = l.by; }
       else if (l.t === "shared") shared = l.file;
       else if (l.t === "dashboard") board = l.dir;
+      else if (l.t === "dates") l.of.forEach(([n, at, done]) => dates.set(n, { at, done }));
       else if (l.t === "prompt") {
         const text = promptText(l.content);
         if (!questions++ && !title) title = firstLine(text);
@@ -393,6 +398,10 @@ export class ConversationStore {
         pending = true;
       } else if (l.t === "update") { transcript = applyUpdate(transcript, l.update); pending = false; started = true; }
       else if (l.t === "stop") { pending = false; started = true; transcript = answered(transcript, l.at); }
+    }
+    if (dates.size) {
+      let n = -1;
+      transcript = transcript.map((e) => (e.kind === "user" && dates.has(++n) && !e.at ? { ...e, ...dates.get(n) } : e));
     }
     return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, board, conversation: new Conversation(file) } : undefined;
   }

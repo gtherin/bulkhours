@@ -295,3 +295,12 @@ test("every chat is listed, whatever its folder and whichever of the two places 
   assert.deepEqual(store.list().map((c) => c.title).sort(), ["alpha", "beta", "gamma"]);
   assert.deepEqual(store.list("/w/two").map((c) => c.title), ["beta"]);
 });
+
+test("questions asked before records held the time get the one found since, the others keep theirs", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "bh-dates-")), "x.jsonl");
+  const ask = (text: string, at?: number) => ({ t: "prompt", content: [{ type: "text", text }], ...(at ? { at } : {}) });
+  writeFileSync(file, [{ t: "header", v: 1, agent: "x", session: "s", model: "fast", school: "maqi", cwd: "/w", created: "" }, ask("old"), { t: "stop", reason: "end_turn" }, ask("new", 50), { t: "stop", reason: "end_turn", at: 60 },
+    ask("unknown"), { t: "dates", of: [[0, 10, 20], [1, 11, 21]] }].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  assert.deepEqual(new ConversationStore("/nowhere").read(file)!.transcript.filter((e) => e.kind === "user").map((e: any) => [e.text, e.at, e.done]),
+    [["old", 10, 20], ["new", 50, 60], ["unknown", undefined, undefined]]);
+});
