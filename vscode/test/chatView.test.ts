@@ -79,6 +79,10 @@ at = sys.argv.index("--")
 open(${JSON.stringify(LOCKED)}, "a").write(json.dumps({"asked": sys.argv[1:at], "env": dict(os.environ)}) + "\\n")
 os.execvp(sys.argv[at + 1], sys.argv[at + 1:])
 `);
+// The program an assistant outlives its window with, from its source.
+mkdirSync(join(EXT, "dist"));
+writeFileSync(join(EXT, "dist/keeper.cjs"), `import(${JSON.stringify(new URL("../src/core/keeperMain.ts", import.meta.url).href)});\n`);
+
 const key = {
   apiKey: "sk", baseUrl: "https://x/v1", expiresAt: Date.now() + 3600e3, models: ["fast", "code"], defaultModel: "fast",
   agent: { id: "fake", label: "Fake agent", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE],
@@ -95,7 +99,7 @@ after(() => views.forEach((v) => v.dispose()));
 
 function panel(signedIn = true, lang: "fr" | "en" = "en", schoolName = "IPSA",
                opts: { images?: boolean; fresh?: boolean; store?: string; idleMs?: number; commands?: boolean; state?: string;
-                      workspace?: Map<string, unknown>; platform?: boolean } = {}) {
+                      workspace?: Map<string, unknown>; platform?: boolean; secrets?: Map<string, string> } = {}) {
   // Each panel keeps its conversations in its own state folder (never the
   // real ~/.local/state/gateka), unless a test shares one on purpose.
   process.env.GATEKA_STATE_HOME = opts.state ?? mkdtempSync(join(tmpdir(), "bh-gstate-"));
@@ -112,6 +116,7 @@ function panel(signedIn = true, lang: "fr" | "en" = "en", schoolName = "IPSA",
   const ctx: any = {
     extensionUri: { fsPath: "/ext" }, extensionPath: EXT,
     extension: { packageJSON: { version: "0.1.0" } },
+    ...(opts.secrets ? { secrets: { get: async (k: string) => opts.secrets!.get(k), store: async (k: string, v: string) => void opts.secrets!.set(k, v) } } : {}),
     globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
     workspaceState: { get: (k: string) => workspace.get(k), update: async (k: string, v: unknown) => { workspace.set(k, v); } },
   };
@@ -1371,4 +1376,88 @@ test("the environment chosen in VS Code is used when the project has none of its
   pythonExtension = undefined;
   delete settings.defaultInterpreterPath;
   assert.equal(await pythonFor(folder), "python3");
+});
+
+// --- An assistant that outlives its window -------------------------------------
+const happens = async (what: string, ok: () => unknown, ms = 8000) => { for (const end = Date.now() + ms; !ok();) { assert.ok(Date.now() < end, `never: ${what}`); await new Promise((r) => setTimeout(r, 25)); } };
+const answersOf = (p: any) => p.last()?.transcript.filter((e: any) => e.kind === "agent").map((e: any) => e.text).join("|") ?? "";
+const keptIn = (state: string, end = ".sock") => { try { return readdirSync(join(state, "kept")).filter((f) => f.endsWith(end)); } catch { return []; } };
+const away = () => { const state = mkdtempSync(join(tmpdir(), "bh-kept-")), secrets = new Map<string, string>(), workspace = new Map<string, unknown>(), store = mkdtempSync(join(tmpdir(), "bh-ks-"));
+  return { state, secrets, workspace, open: (o = {}) => panel(true, "en", "IPSA", { state, secrets, workspace, store, ...o }) }; };
+
+test("an answer goes on while the window is gone, and the next window takes it up where it is", async () => {
+  const w = away(), a = w.open();
+  await a.send({ type: "ready" });
+  void a.send({ type: "send", text: "count 25" });
+  await happens("some words", () => answersOf(a).includes("4 "));
+  a.view.dispose();
+  const b = w.open();
+  await b.send({ type: "ready" });
+  await happens("taken up", () => answersOf(b).includes("5 "));
+  assert.equal(b.last().busy, true);
+  await happens("the end", () => !b.last().busy);
+  assert.equal(answersOf(b), Array.from({ length: 25 }, (_, i) => `${i + 1} `).join("").trimEnd() + (answersOf(b).endsWith(" ") ? " " : ""), "nothing lost, nothing twice");
+  await b.send({ type: "send", text: "hello" });
+  assert.match(answersOf(b), /you said: hello/, "the same assistant answers the next one");
+  assert.equal(keptIn(w.state).length, 1);
+  b.view.dispose();
+  await happens("its process gone", () => !keptIn(w.state).length);
+});
+
+test("an answer finished with nobody there is in the chat, once, and its process is gone", async () => {
+  const w = away(), a = w.open();
+  await a.send({ type: "ready" });
+  void a.send({ type: "send", text: "count 8" });
+  await happens("some words", () => answersOf(a).includes("2 "));
+  void a.send({ type: "send", text: "hello later" });
+  await happens("it waits", () => a.last().waiting?.length === 1);
+  a.view.dispose();
+  await happens("its process gone", () => !keptIn(w.state).length && !keptIn(w.state, ".json").length);
+  const b = w.open();
+  await b.send({ type: "ready" });
+  assert.equal(answersOf(b).trim(), "1 2 3 4 5 6 7 8");
+  assert.deepEqual([b.last().busy, b.last().waiting.map((x: any) => x.text)], [false, ["hello later"]], "what waited is still there, not sent by itself");
+  await b.send({ type: "sendWaiting", id: b.last().waiting[0].id });
+  await happens("sent", () => /you said:/.test(answersOf(b)));
+  assert.equal(b.last().waiting.length, 0);
+});
+
+test("with nobody there the chat's rules decide, and what they put to the person waits for them", async () => {
+  const w = away(), a = w.open(), folder = realpathSync(mkdtempSync(join(tmpdir(), "bh-kf-"))), outside = join(realpathSync(mkdtempSync(join(tmpdir(), "bh-ko-"))), "x.txt");
+  await a.send({ type: "ready" });
+  await a.view.pickFolder({ fsPath: folder } as any);
+  void a.send({ type: "send", text: `edit ${outside}=yes` });
+  await happens("asked", () => a.last().asks.length === 1);
+  a.view.dispose();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(existsSync(outside), false, "not decided for them");
+  const b = w.open();
+  await b.send({ type: "ready" });
+  await happens("asked again", () => b.last().asks.length === 1);
+  await b.send({ type: "permission", id: b.last().asks[0].id, optionId: "allow-once" });
+  await happens("written", () => existsSync(outside));
+  await happens("the end", () => !b.last().busy);
+});
+
+test("a window without the editor's secret may not take the assistant's place: it waits for the answer", async () => {
+  const w = away(), a = w.open();
+  await a.send({ type: "ready" });
+  void a.send({ type: "send", text: "count 20" });
+  await happens("some words", () => answersOf(a).includes("2 "));
+  a.view.dispose();
+  const b = w.open({ secrets: new Map() });
+  await b.send({ type: "ready" });
+  await happens("said to be answered", () => b.last().asked);
+  assert.deepEqual([b.last().busy, b.last().asks.length, answersOf(b)], [false, 0, ""]);
+  await happens("the answer, from the record", () => answersOf(b).includes("20 "), 9000);
+  assert.equal(b.last().asked, null);
+});
+
+test("closing the tab stops its assistant, as before", async () => {
+  const w = away(), a = w.open();
+  await a.send({ type: "ready" });
+  await a.send({ type: "send", text: "hello" });
+  assert.equal(keptIn(w.state).length, 1);
+  await (a.view as any).closeTab((a.view as any).active);
+  await happens("its process gone", () => !keptIn(w.state).length);
 });

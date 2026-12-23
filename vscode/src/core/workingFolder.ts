@@ -140,6 +140,23 @@ export function decide(a: Action, workingFolder: string, homeDir: string, p: Per
   return named ? decideFile(a, place(named), folder, home, p) : decideCommand(a, tooWide(folder, home), p);
 }
 
+// A chat's own rules, for its window and for its assistant once that window is
+// gone (keeper.ts). `only`: in a colleague's chat, the places it may open.
+// `run`: the conversation's own run directory, where its scripts go.
+// `trusted`: the platform's own agent, whose word on a sandbox is taken.
+export type Rules = { folder: string; home: string; permissions: Permissions; trusted: boolean; only?: { folder: string; page: string; own: string }; run?: string };
+
+export function judge(r: Rules, action: Action): Verdict {
+  const a = r.trusted ? action : { ...action, rawInput: { ...(action.rawInput as object | undefined), sandbox_permissions: undefined } };
+  const own: Grant[] = r.run && r.permissions.inside === "free" ? [{ kind: "folder", of: realPlace(r.run) }] : [];
+  return decide(a, r.folder, r.home, r.only ? { inside: r.permissions.inside, outside: "refuse", grants: [{ kind: "folder", of: realPlace(r.only.page) }, ...own] }
+    : { ...r.permissions, grants: [...r.permissions.grants, ...own] });
+}
+
+export function openTo(r: Rules, path: string): void {
+  if (r.only && ![r.only.folder, r.only.page, r.only.own].some((d) => inside(realPlace(path), realPlace(d)))) throw new Error(`not open in this shared conversation: ${path}`);
+}
+
 const isFolder = (path: string): boolean => { try { return statSync(path).isDirectory(); } catch { return false; } };
 
 // The folders a folder holds (links to folders too), offered as working folders.

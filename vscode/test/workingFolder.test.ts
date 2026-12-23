@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decide, defaults, inside, projectsIn, tooWide, type Grant, type Permissions } from "../src/core/workingFolder.ts";
+import { decide, defaults, inside, judge, projectsIn, tooWide, type Grant, type Permissions } from "../src/core/workingFolder.ts";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "wf-home-")));
 const project = join(home, "project");
@@ -104,4 +104,12 @@ test("the person's choices tighten a conversation: ask first, read only, nothing
   const grants: Grant[] = [{ kind: "folder", of: other }];
   assert.equal(file(`${other}/a.py`, { outside: "refuse", grants }), "allow inside", "a folder allowed by name stays allowed");
   assert.equal(file("a.py", { inside: "read", grants: [{ kind: "folder", of: project }] }), "reject byChoice");
+});
+
+test("a conversation's own run directory is written to like its folder, what is beside it is not", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "bh-run-"))), folder = join(home, "p"), run = join(home, ".local/state/x/sessions/a");
+  for (const d of [folder, run]) mkdirSync(d, { recursive: true });
+  const at = (path: string, permissions = defaults()) => judge({ folder, home, permissions, trusted: true, run }, { title: "write", rawInput: { file_path: path, sandbox_permissions: "workspace-write" } }).decision;
+  assert.deepEqual([join(run, "tools/a.py"), join(run, "../b/a.py"), join(home, "x.py"), join(folder, "a.py")].map((f) => at(f)), ["allow", "ask", "ask", "allow"]);
+  assert.equal(at(join(run, "tools/a.py"), { ...defaults(), inside: "ask", outside: "refuse" }), "reject", "the person's tighter choice holds there too");
 });

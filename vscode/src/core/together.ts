@@ -16,12 +16,13 @@ import { dirname, join } from "node:path";
 import { promptImages, promptText, turnLines, type Conversation, type Line } from "./conversationStore.ts";
 import { accounts, DASHBOARD, givePageIn, openIn, pageIn, putIn, takeFrom, turnsDir, withoutKeys, type Me, type Share } from "./sharing.ts";
 import { addUserPrompt, applyUpdate, type Transcript } from "./transcript.ts";
+import { realPlace } from "./workingFolder.ts";
 
 export type Turn = { n: number; by: string; file: string; ended: boolean; touched: number; lines: Line[] };
 
 // Who asks gives what their assistant has said so far, and says they are still
 // there; silent for longer, they are gone.
-export const LIVE_MS = 3_000;
+export const LIVE_MS = 1_000;
 const GONE_MS = 180_000;
 const MAX_BYTES = 20e6;
 const TURN = /^(\d{4,9})\.jsonl$/;
@@ -131,11 +132,21 @@ function tell(s: Share, me: Me, n: number, lines: Line[]): void {
 
 // So far, for the others to follow (owner, 2026-12-23: "that changes does not
 // update mine ?"); returns what was told, to tell it once.
+// A long answer is written whole each time: told less often when that is slow.
+let rest = 0;
 export function soFar(s: Share, me: Me, n: number, lines: Line[], told: string): string {
-  const now = JSON.stringify(lines);
-  if (now === told) beat(s, n); else try { tell(s, me, n, lines); } catch { /* no longer shared */ }
+  const began = Date.now(), now = JSON.stringify(lines);
+  if (now === told) { beat(s, n); return now; }
+  if (began < rest) return told;
+  try { tell(s, me, n, lines); } catch { /* no longer shared */ }
+  rest = Date.now() + 20 * (Date.now() - began);
   return now;
 }
+
+// Changes when anyone says something in it: cheap to look at every second.
+export const pulse = (s: Share): string => { try {
+  return readdirSync(turnsDir(s)).map((f) => { const st = statSync(join(turnsDir(s), f), { throwIfNoEntry: false }); return `${f}:${st?.size}:${st && f.startsWith("waiting-") ? 0 : st?.mtimeMs}`; }).join("|");
+} catch { return ""; } };
 
 export const entriesOf = (turn: Turn): Transcript => turn.lines.reduce<Transcript>((all, l) => (l.t === "prompt" ? addUserPrompt(all, promptText(l.content), promptImages(l.content), turn.by, l)
   : l.t === "update" ? applyUpdate(all, l.update) : all), []);
@@ -207,5 +218,9 @@ export function unheard(t: Transcript, me: string): Transcript {
 }
 
 export const PROPOSED = "build.proposed.txt";   // a colleague's build.py, under a name nothing runs
+
+// The chat this record is a side of, if several write in it and this person may.
+export const togetherIn = (shares: Share[], record: string, shared: string, me: Me): Share | undefined => shares.find((s) => s.writers.length > 0
+  && (s.mine ? s.source === realPlace(record) : shared !== "" && sameShare(s.file, shared) && mayWrite(s, me.username)));
 
 export const sameShare = (a: string, b: string): boolean => dirname(a) === dirname(b);   // its file follows its name

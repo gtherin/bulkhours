@@ -3,13 +3,17 @@
 // while the student asks something in another (owner, 2026-11-12).
 import * as vscode from "vscode";
 import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
-import { AgentSession } from "../core/acpSession.ts";
+import { AgentSession, type Host } from "../core/acpSession.ts";
+import { Calls } from "../core/calls.ts";
+import type { Going } from "../core/keeper.ts";
+import { KeptSession, type Keep } from "../core/keptSession.ts";
 import { agentHome, launchFor, locked, type Lock, type AgentSpec } from "../core/agents.ts";
-import { decide, defaults, filesOf, inside, realPlace, type Action, type Grant, type Permissions, tooWide, type Verdict } from "../core/workingFolder.ts";
+import { defaults, filesOf, inside, judge, openTo, realPlace, type Action, type Grant, type Permissions, type Rules, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
 import { hasOwn, pageOf } from "../core/dashboards.ts";
-import { existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
@@ -25,6 +29,8 @@ export type Ask = { id: number; title: string; why: string; options: { id: strin
 
 // What a tab takes from the panel that holds it: the student's choices and
 // credentials are the panel's, shared by every tab.
+type Waited = { id: number; text: string; images: Pasted[]; at: number };
+
 export interface TabHost {
   readonly ctx: vscode.ExtensionContext;
   readonly creds: KeySource;
@@ -55,6 +61,8 @@ export interface TabHost {
   // Asked before a running computation is stopped with its agent.
   mayStop(): Promise<boolean>;
   askId(): number;
+  // How an assistant outlives this window, where it can (core/keeper.ts).
+  keep(): Promise<Keep | undefined>;
   // Something the panel shows changed in this tab.
   changed(tab: Tab): void;
   // A turn is running (each minute) or has ended: the budget is read again.
@@ -84,7 +92,7 @@ export class Tab {
   // Asked while an answer was being written, here or by a colleague: each goes
   // when its turn comes. `held`: the last answer was stopped or failed, so
   // they wait for the person to say.
-  waiting: { id: number; text: string; images: Pasted[]; at: number }[] = [];
+  waiting: Waited[] = [];
   theirWaiting: Waiting[] = [];   // the same, of the others in this chat
   held = false;
   private hurried = false;   // stopped to let a waiting message go
@@ -123,7 +131,7 @@ export class Tab {
   private ownFolder: string | undefined;
   // What each tool call of the session does: a permission request names only
   // the call's id (dsh, measured 2026-12-23).
-  private readonly calls = new Map<string, Action>();
+  private readonly calls = new Calls();
   // What the person allows in this conversation, until it is closed.
   permissions: Permissions = defaults();
   // What its edits changed, to see and to take back.
@@ -134,7 +142,7 @@ export class Tab {
   private tookBack = "";
   // The platform's own agent: its word on a command's sandbox is taken.
   private trusted = false;
-  private session: AgentSession | undefined;
+  private session: AgentSession | KeptSession | undefined;
   private launchKey = "";
   // Stop pressed while the agent was still starting: honoured once it is up.
   private stopAsked = false;
@@ -195,6 +203,7 @@ export class Tab {
     const last = o.transcript[o.transcript.length - 1];
     this.pending = o.pending && !o.started && last?.kind === "user" ? last.text : "";
     this.choice = { agent: o.header.agent, model: o.header.model };
+    this.waiting = this.waitingLeft(o.conversation.file);
   }
 
   // Shows a conversation a colleague shares: nothing is sent from it.
@@ -207,7 +216,7 @@ export class Tab {
   private follows(o: Opened): void { this.turn = o.turn; this.lastBy = o.by; this.shared = o.shared; this.board = o.board; }
 
   // No longer one side of a shared chat: said, and this record goes on alone.
-  leave(): void {
+  leaveShared(): void {
     if (this.shared) this.conversation?.append([{ t: "shared", file: this.shared = "" }]);
     this.transcript = addNotice(this.transcript, t(this.host.lang, "togetherEnded"));
   }
@@ -340,7 +349,7 @@ export class Tab {
 
   // The first message waiting, if nobody is being answered.
   async next(): Promise<void> {
-    if (this.busy || this.reading || this.asked || !this.waiting.length) return;
+    if (this.busy || this.elsewhere || this.reading || this.asked || !this.waiting.length) return;
     const [w] = this.waiting.splice(0, 1);
     this.tellWaiting();
     await this.send(w.text, w.images, false, w.id);
@@ -361,9 +370,31 @@ export class Tab {
     this.tellWaiting();
   }
 
+  // Kept beside the record: a window that goes does not lose them.
+  private waitingKept = "[]";
+  private keepWaiting(): void {
+    const file = this.conversation && `${this.conversation.file}.waiting`, now = JSON.stringify(this.waiting.map(({ text, images, at }) => ({ text, images, at })));
+    if (!file || now === this.waitingKept) return;
+    this.waitingKept = now;
+    try { if (this.waiting.length) writeFileSync(file, JSON.stringify({ pid: process.pid, host: hostname(), list: JSON.parse(now) }), { mode: 0o600 }); else rmSync(file, { force: true }); }
+    catch (e) { this.host.log.append(`waiting messages not kept: ${(e as Error).message}\n`); }
+  }
+
+  // Those of a window that went, sent once the person or the next answer says so.
+  private waitingLeft(file: string): Waited[] {
+    this.waitingKept = "[]";
+    try {
+      const { pid, host, list } = JSON.parse(readFileSync(`${file}.waiting`, "utf8")) as { pid: number; host: string; list: Omit<Waited, "id">[] };
+      if (host === hostname() && pid !== process.pid && alive(pid)) return [];
+      this.held = true;
+      return list.map((w) => ({ ...w, id: this.host.askId() }));
+    } catch { return []; }
+  }
+
   // The others in a shared chat see what is coming.
   private waitingTold = false;
   tellWaiting(): void {
+    this.keepWaiting();
     if (!this.waiting.length && !this.waitingTold) return;
     try {
       const s = this.host.together(this);
@@ -384,7 +415,7 @@ export class Tab {
 
   async send(text: string, pasted: Pasted[] = [], written = false, waited?: number): Promise<void> {
     if (this.reading || !text.trim()) return;
-    if (this.busy) return this.wait(text, pasted, waited);
+    if (this.busy || this.elsewhere) return this.wait(text, pasted, waited);
     if (await this.exchange(text, pasted, written, waited) && !this.held) await this.next();
   }
 
@@ -397,22 +428,8 @@ export class Tab {
     const s = this.host.together(this);
     const n = s && this.takeTurn(s, asked);
     if (s && !n) { this.wait(text, pasted, waited); return false; }
-    // As it is now: with its new key, once someone was taken out of it.
-    const now = () => this.host.together(this) ?? s!;
     const began = Date.now();
-    let told = "";
-    const beats = s && n ? setInterval(() => { told = soFar(now(), this.host.me, n, [asked, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
-    beats?.unref?.();
-    this.pending = "";
-    this.changes.begin();
-    this.busy = true;
-    this.stopAsked = false;
-    this.activity = { since: Date.now(), last: Date.now(), tool: "", spentAtStart: this.host.spent() };
-    // During a long turn the budget is read again every minute (LiteLLM
-    // writes spend in batches of about a minute).
-    clearInterval(this.activityTimer);
-    this.activityTimer = setInterval(() => this.host.turnTick(), 60_000);
-    this.activityTimer.unref?.();
+    this.begins(asked, began, s && n);
     const missed = unheard(this.transcript, this.host.me.username);
     if (!written) this.transcript = addUserPrompt(this.transcript, text, images.map((i) => `data:${i.mimeType};base64,${i.data}`), "", of);
     this.host.changed(this);
@@ -439,26 +456,104 @@ export class Tab {
       if (n || (this.lastBy && this.lastBy !== me)) this.conversation?.asked(this.turn = n || this.turn, this.lastBy = me);
       if (!written) this.conversation?.prompt(question, of);
       if (this.conversation && !this.title) this.title = this.host.store.read(this.conversation.file)?.title ?? "";
-      let stop = "error";
-      try {
-        stop = await session.prompt(text, this.lock ? [] : activeFileContext(), images, preface, await this.noteFor(session));
-      } finally {
-        this.conversation?.end(stop);
-        this.transcript = answered(this.transcript, Date.now());
-      }
-      this.held = stop !== "end_turn" && !this.hurried;
-      if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
-    } finally {
-      clearInterval(beats);
-      if (s && n) this.giveTurn(now(), n, began);
-      this.busy = false;
-      this.activity = null;
-      clearInterval(this.activityTimer);
-      this.host.changed(this);
-      this.host.turnEnded();
-      this.armIdle();
-    }
+      const note = await this.noteFor(session), open = this.lock ? [] : activeFileContext();
+      await this.answers(() => session instanceof KeptSession ? session.prompt(text, open, images, preface, note, this.rules, this.goingOn(asked, began, s && n))
+        : session.prompt(text, open, images, preface, note));
+    } finally { this.ends(began, s && n); }
     return true;
+  }
+
+  // What the assistant needs to finish without this window.
+  private goingOn(asked: Line, began: number, n: number | undefined): Going | undefined {
+    const record = this.conversation?.file, { me, etc, stateDir } = this.host;
+    return record ? { record, asked, began, ...(n ? { share: { n, shared: this.shared, page: this.pageDir(this.host.together(this)), home: homedir(), copies: join(stateDir, "shared-with-me"), etc, me } } : {}) } : undefined;
+  }
+
+  private beats: ReturnType<typeof setInterval> | undefined;
+  private begins(asked: Line, began: number, n: number | undefined): void {
+    let told = "";
+    clearInterval(this.beats);
+    // The share as it is now: with its new key, once someone was taken out of it.
+    this.beats = n ? setInterval(() => { const s = this.host.together(this); if (s) told = soFar(s, this.host.me, n, [asked, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
+    this.beats?.unref?.();
+    this.pending = "";
+    this.changes.begin();
+    this.busy = true;
+    this.stopAsked = false;
+    this.activity = { since: began, last: Date.now(), tool: "", spentAtStart: this.host.spent() };
+    // During a long turn the budget is read again every minute (LiteLLM
+    // writes spend in batches of about a minute).
+    clearInterval(this.activityTimer);
+    this.activityTimer = setInterval(() => this.host.turnTick(), 60_000);
+    this.activityTimer.unref?.();
+  }
+
+  private async answers(run: () => Promise<string>): Promise<void> {
+    let stop = "error";
+    try { stop = await run(); } finally {
+      this.conversation?.end(stop);
+      this.transcript = answered(this.transcript, Date.now());
+    }
+    this.held = stop !== "end_turn" && !this.hurried;
+    if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
+  }
+
+  private ends(began: number, n: number | undefined): void {
+    clearInterval(this.beats);
+    const s = n ? this.host.together(this) : undefined;
+    if (s && n) this.giveTurn(s, n, began);
+    if (this.session instanceof KeptSession) this.session.done();
+    this.busy = false;
+    this.activity = null;
+    clearInterval(this.activityTimer);
+    this.host.changed(this);
+    this.host.turnEnded();
+    this.armIdle();
+  }
+
+  // The assistant this conversation left running when its last window went:
+  // taken up again, mid-answer or not. One another window has, or that this
+  // one may not reach, is waited for: its answer comes with the record.
+  elsewhere = false;
+  async rejoin(): Promise<void> {
+    const c = this.conversation, keep = c && !this.session && !this.busy && (await this.host.keep());
+    if (!c || !keep) return;
+    const lock = this.lock, found = await KeptSession.find(keep, c.file, this.editor(lock));
+    if (this.conversation !== c || this.session || this.busy) { if (found instanceof KeptSession) found.leave(); return; }
+    if (!(found instanceof KeptSession)) return this.away(found?.going ?? false);
+    this.away(false);
+    const [launchKey, trusted, mark] = JSON.parse(found.label) as [string, boolean, string], g = found.going;
+    [this.session, this.launchKey, this.trusted, this.keyMark] = [found, launchKey, trusted, mark];
+    this.told = found;
+    this.paused = undefined;
+    this.prime = false;
+    if (!g) { found.begin(); return this.armIdle(); }
+    this.begins(g.asked, g.began, g.share?.n);
+    this.held = true;
+    const end = found.ended();
+    found.begin();
+    this.host.changed(this);
+    try { await this.answers(() => end); } catch (e) { this.failed((e as Error).message); } finally { this.ends(g.began, g.share?.n); }
+    if (!this.held) await this.next();
+  }
+
+  // The record holds what was written while this window was not looking.
+  private away(going: boolean): void {
+    const was = this.elsewhere, o = this.host.store.read(this.conversation!.file);
+    this.elsewhere = going;
+    if (going) { this.pending = ""; setTimeout(() => void this.rejoin(), AWAY_MS).unref?.(); if (!was) this.host.changed(this); return; }
+    if (!o || o.transcript.length === this.transcript.length && !was) return;
+    this.transcript = o.transcript;
+    this.follows(o);
+    this.host.changed(this);
+  }
+
+  // This window goes: what the assistant is doing goes on, the rest stops.
+  leave(): void {
+    for (const timer of [this.beats, this.activityTimer, this.idleTimer]) clearInterval(timer);
+    if (!(this.session instanceof KeptSession)) return this.forget();
+    this.session.leave();
+    this.session = undefined;
   }
 
   // One request at a time in a shared chat: this one's turn, unless a
@@ -529,6 +624,7 @@ export class Tab {
     this.asks.delete(id);
     if (optionId === ALWAYS && a.grant && a.allow) {
       this.permissions.grants.push(a.grant);
+      this.tellRules();
       optionId = a.allow;
     }
     a.resolve(optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" });
@@ -552,7 +648,7 @@ export class Tab {
 
   private toldPython = "";
   private toldBoard = "";
-  private async noteFor(session: AgentSession): Promise<string> {
+  private async noteFor(session: AgentSession | KeptSession): Promise<string> {
     const python = await this.host.python(this.folder!);
     const rules = this.sessionNote(session);
     const which = rules || python !== this.toldPython
@@ -571,12 +667,12 @@ export class Tab {
 
   // The session's rules, told once to each agent that joins it (not shown in
   // the conversation): where its run directory is and what goes there.
-  private told: AgentSession | undefined;
-  private sessionNote(session: AgentSession): string {
+  private told: AgentSession | KeptSession | undefined;
+  private sessionNote(session: AgentSession | KeptSession): string {
     if (this.told === session || session.resumed || !this.name) return "";
     this.told = session;
     const lock = this.lock, dir = lock ? `${lock.own}/session` : this.host.store.sessionDir(this.name);
-    return (lock ? `[shared conversation] This is a colleague's conversation: only its folder ${lock.folder} and its dashboard's folder ${lock.page} can be opened. Other files, the licensed data and the web are closed on purpose, for commands too: say so when something needs them, never look for a way around. ` : "") + `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
+    return (lock ? `[shared conversation] This is a colleague's conversation: only its folder ${lock.folder} and its dashboard's folder ${lock.page} can be opened. Other files, the licensed data and the web are closed on purpose, for commands too: say so when something needs them, never look for a way around. Temporary files go in ${lock.own}/tmp ($TMPDIR), /tmp is closed. ` : "") + `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
       + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
@@ -619,8 +715,23 @@ export class Tab {
     }
   }
 
-  private async ensureSession(): Promise<AgentSession> {
-    const { key, renewed } = await this.host.creds.currentKey();
+  // What the agent asks of the editor.
+  private editor(lock: Lock | undefined): Host {
+    return {
+      readTextFile: (path, line, limit) => { this.within(path, lock); return readTextFile(path, line, limit); },
+      writeTextFile: (path, content) => { this.within(path, lock); return this.write(path, content); },
+      askPermission: (req) => this.ask(req),
+      onUpdate: (u) => this.onUpdate(u),
+      log: (line) => this.host.log.append(line),
+    };
+  }
+
+  // The key its agent was started with, by another window perhaps.
+  private keyMark = "";
+
+  private async ensureSession(): Promise<AgentSession | KeptSession> {
+    const { key, renewed: changed } = await this.host.creds.currentKey();
+    const renewed = changed || (this.session instanceof KeptSession && this.keyMark !== markOf(key.apiKey));
     const model = this.model(key);
     const spec = this.agentSpec(key);
     const lock = this.lock;
@@ -658,6 +769,8 @@ export class Tab {
     // Where its pages go: the panel links every .html found there.
     launch.env.GATEKA_SESSION_RENDERS = this.host.store.rendersDir(this.name);
     mkdirSync(launch.env.GATEKA_SESSION_RENDERS, { recursive: true, mode: 0o700 });
+    // Written to by its sandboxed commands too, though outside the folder.
+    launch.env.BULKHOURS_WRITABLE = JSON.stringify([this.runDir!, ...(this.board && existsSync(this.board) ? [this.board] : [])].map((d) => realPlace(d)));
     launch.env.BULKHOURS_MODELS = key.models.join(",");
     launch.env.BULKHOURS_VISION_MODELS = this.host.vision(key).join(",");
     if (lock) {
@@ -672,13 +785,10 @@ export class Tab {
     this.starting = true;
     this.host.changed(this);
     try {
-      this.session = await AgentSession.start(launch, folder, {
-        readTextFile: (path, line, limit) => { this.within(path, lock); return readTextFile(path, line, limit); },
-        writeTextFile: (path, content) => { this.within(path, lock); return this.write(path, content); },
-        askPermission: (req) => this.ask(req),
-        onUpdate: (u) => this.onUpdate(u),
-        log: (line) => this.host.log.append(line),
-      }, this.host.ctx.extension.packageJSON.version, resume);
+      const keep = await this.host.keep(), version = this.host.ctx.extension.packageJSON.version, editor = this.editor(lock);
+      const label = JSON.stringify([launchKey, this.trusted, markOf(key.apiKey)]);
+      this.session = (keep && await KeptSession.start(keep, launch, folder, editor, version, resume, label)) ?? await AgentSession.start(launch, folder, editor, version, resume);
+      this.keyMark = markOf(key.apiKey);
       this.launchKey = launchKey;
       this.record(key, model, folder);
     } finally {
@@ -717,7 +827,7 @@ export class Tab {
 
   private noteCall(u: SessionUpdate): void {
     if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return;
-    this.calls.set(u.toolCallId, merged(this.calls.get(u.toolCallId), u));
+    this.calls.note(u);
     if (u.status === "completed" || u.status === "failed") this.written(u.toolCallId);
   }
 
@@ -734,22 +844,20 @@ export class Tab {
     this.writing.set(call, files);
   }
 
-  // The request can overtake the update that describes its call.
-  private async callOf(req: RequestPermissionRequest): Promise<Action> {
-    const id = req.toolCall.toolCallId;
-    for (let i = 0; i < 20 && !req.toolCall.title && !this.calls.has(id); i++) await new Promise((r) => setTimeout(r, 25));
-    return merged(this.calls.get(id), req.toolCall);
-  }
+  private get rules(): Rules { return { folder: this.folder ?? homedir(), home: homedir(), permissions: this.permissions, trusted: this.trusted, only: this.lock, run: this.runDir }; }
+
+  private get runDir(): string | undefined { return this.lock ? `${this.lock.own}/session` : this.name ? this.host.store.sessionDir(this.name) : undefined; }
+
+  // The person changed them: the assistant goes by them once this window is gone.
+  tellRules(): void { if (this.session instanceof KeptSession) this.session.rules(this.rules); }
 
   private judge(action: Action): Verdict {
-    const a = this.trusted ? action : { ...action, rawInput: { ...(action.rawInput as object | undefined), sandbox_permissions: undefined } };
-    const lock = this.lock;
-    return decide(a, this.folder ?? homedir(), homedir(), lock ? { inside: this.permissions.inside, outside: "refuse", grants: [{ kind: "folder", of: realPlace(lock.page) }] } : this.permissions);
+    return judge(this.rules, action);
   }
 
   // The editor reads and writes for the agent: not past its lock either.
   private within(path: string, lock: Lock | undefined): void {
-    if (lock && ![lock.folder, lock.page, lock.own].some((d) => inside(realPlace(path), realPlace(d)))) throw new Error(`not open in this shared conversation: ${path}`);
+    openTo({ ...this.rules, only: lock }, path);
   }
 
   // An agent that writes through the editor may not have asked first: what
@@ -772,7 +880,7 @@ export class Tab {
   // The working folder's rules answer first; the person is asked the rest.
   private async ask(req: RequestPermissionRequest): Promise<RequestPermissionOutcome> {
     const session = this.session;
-    const action = await this.callOf(req);
+    const action = await this.calls.of(req);
     if (this.session !== session) return { outcome: "cancelled" };
     const verdict = this.judge(action);
     if (verdict.decision === "ask") {
@@ -814,10 +922,11 @@ export class Tab {
   }
 }
 
-function merged(before: Action | undefined, u: { title?: string | null; kind?: string | null; rawInput?: unknown; locations?: { path: string }[] | null }): Action {
-  return { title: u.title ?? before?.title, kind: u.kind ?? before?.kind, rawInput: u.rawInput ?? before?.rawInput,
-    locations: u.locations?.map((l) => l.path) ?? before?.locations };
-}
+// Which key, never the key.
+const markOf = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 12);
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// An answer written by another window's assistant is looked for this often.
+const AWAY_MS = 3_000;
 
 function activeFileContext(): { uri: string; name: string }[] {
   const doc = vscode.window.activeTextEditor?.document;

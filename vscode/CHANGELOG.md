@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0 — 2026-12-23
+
+- An answer goes on when its window closes or reloads. The next window takes it up where it is, or finds it finished in the chat. Meanwhile the chat's own rules decide, and what they would put to the person waits for them. Closing the tab stops it, as before (on Linux, so on the hubs).
+- Security: only a window holding the editor's own secret can take such an answer up, so no command of the assistant can approve its own requests.
+- Messages waiting their turn are kept when the window goes, and sent when the person says so.
+- A shared chat follows its colleagues in about a second; it took up to eight.
+- The assistant can write in its own run directory, where it is told to put its scripts: its sandbox refused it.
+- **All chats** says which are being answered now.
+- No sideways scroll bar in the chat.
+
 ## 1.6.1 — 2026-12-23
 
 - Security: a home, whoever's, or a whole team folder is never opened to a colleague's assistant as the chat's folder.

@@ -65,6 +65,12 @@ agent({ name: "fake-agent" })
       const stopped = cancelled.delete(params.sessionId);
       await say(client, params.sessionId, stopped ? "stopping" : "waited the whole second");
       return { stopReason: stopped ? "cancelled" : "end_turn" };
+    } else if (verb === "count") {
+      for (let i = 1; i <= Number(path); i++) {
+        if (cancelled.delete(params.sessionId)) return { stopReason: "cancelled" };
+        await say(client, params.sessionId, `${i} `);
+        await new Promise((r) => setTimeout(r, 100));
+      }
     } else if (verb === "remember") {
       writeFileSync(memory(params.sessionId), path);
       await say(client, params.sessionId, `noted ${path}`);
