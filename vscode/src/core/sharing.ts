@@ -44,17 +44,20 @@ export const table = (file: string): string[][] => {
 // machine's own groups.
 const hubName = (login: string): string => login.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/-{2,}/g, "-");
 const ROBOTS = /^maqi-/;
-function teams(etc: string): Map<string, string[]> | undefined {
+function members(etc: string): { login: string; account: string; teams: string[] }[] {
   const words = (file: string) => { try { return readFileSync(join(etc, "maqi", file), "utf8").split("\n").map((l) => l.split("#")[0].trim().split(/\s+/)).filter((w) => w.length > 1); } catch { return []; } };
   const accounts = new Map(words("uids").map((w) => [w[0], w.length > 2 ? w[1] : w[0]]));
+  return words("members").filter(([login]) => !ROBOTS.test(login))
+    .map(([login, list]) => ({ login, account: accounts.get(hubName(login)) ?? hubName(login), teams: list.split(",") }));
+}
+function teams(etc: string): Map<string, string[]> | undefined {
   const out = new Map<string, string[]>();
-  for (const [login, list] of words("members")) {
-    if (ROBOTS.test(login)) continue;
-    const account = accounts.get(hubName(login)) ?? hubName(login);
-    for (const team of list.split(",")) out.set(team, [...(out.get(team) ?? []), account]);
-  }
+  for (const { account, teams } of members(etc)) for (const team of teams) out.set(team, [...(out.get(team) ?? []), account]);
   return out.size ? out : undefined;
 }
+
+// The Forgejo name of an account of this machine: carla-lucas is carla.lucas there.
+export const loginOf = (account: string, etc = "/etc"): string => members(etc).find((m) => m.account === account)?.login ?? account;
 
 // The fewest folders that reach these people, the smallest group first: who is
 // not picked could still open the file.

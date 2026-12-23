@@ -1013,7 +1013,7 @@ test("a whole chat is shared: said before and all along; a colleague reads it as
     pickFrom = (items, o) => (/also write/.test(o.title) ? [] : items.filter((i: any) => i.who === "carla"));
     await p.send({ type: "share", what: "chat" });
     assert.match(warned.at(-1)!, /EVERYTHING in this chat with carla/);
-    assert.equal(p.last().sharedWith, "carla");
+    assert.deepEqual(p.last().sharedWith, [{ name: "carla", label: "carla (can only read)", writes: false, avatar: "" }]);
     const place = join(home, "shared/research/shared-chats"), dir = join(place, readdirSync(place)[0]);
     const file = join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!);
     await p.send({ type: "send", text: "said later" });
@@ -1067,15 +1067,17 @@ test("two people write in one chat: one at a time, each named, each agent told w
     let writers = ["carla"];
     pickFrom = (items, o) => (/also write/.test(o.title) ? items.filter((i: any) => writers.includes(i.who)) : items.filter((i: any) => ["carla", "simon"].includes(i.who)));
     await p.send({ type: "share", what: "chat" });
-    assert.match(p.last().sharedWith, /carla \(can write\), simon/);
+    assert.deepEqual(p.last().sharedWith.map((x: any) => [x.name, x.writes]), [["carla", true], ["simon", false]]);
 
     const c = person("carla", uid + 1);
     await c.send({ type: "ready" });
     await c.send({ type: "openShared", file: c.last().shared[0].file });
+    assert.deepEqual(c.last().sharedWith.map((x: any) => [x.name, x.writes]), [["ann", true], ["simon", false]], "whose it is, and who else is in it");
+    assert.deepEqual([c.last().theirs, c.last().shared], [true, []], "open: no longer listed");
     assert.equal(c.last().reading.mayWrite, true);
     await c.send({ type: "joinShared" });
     assert.match(warned.at(-1)!, /Write in ann's chat\?/);
-    assert.deepEqual([c.last().reading, c.last().joined, c.last().canShareChat], [null, "ann", false]);
+    assert.deepEqual([c.last().reading, c.last().theirs, c.last().canShareChat], [null, true, false]);
     await ask(c, "from carla");
     const who = (q: any) => q.last().transcript.filter((e: any) => e.kind === "user").map((e: any) => [e.by ?? "", e.text]);
     p.view.follow();
@@ -1107,7 +1109,7 @@ test("two people write in one chat: one at a time, each named, each agent told w
     writers = [];
     await p.send({ type: "share", what: "chat" });
     assert.ok(who(p).some(([, x]: string[]) => x === "last of carla"));
-    assert.doesNotMatch(p.last().sharedWith, /can write/);
+    assert.ok(p.last().sharedWith.every((x: any) => !x.writes));
     c.view.follow();
     await eventually(() => c.last().transcript.some((e: any) => /no longer write/.test(e.text ?? "")));
     await ask(c, "private now");
