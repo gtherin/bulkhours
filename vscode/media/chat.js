@@ -226,11 +226,14 @@
   // The session's pages (its renders folder): one link each, under the tabs.
   const pagesRow = $("renders");
   function pages(s) {
-    const list = s.signedIn ? (s.renders || []) : [];
-    pagesRow.hidden = !list.length;
+    const list = s.signedIn ? (s.renders || []) : [], shared = s.signedIn ? (s.shared || []) : [];
+    pagesRow.hidden = !list.length && !shared.length;
     pagesRow.innerHTML = list.length ? `<span class="lbl">${esc(W.rendersTitle)}</span>` + list.map((r, i) =>
       `<button type="button" data-i="${i}" title="${esc(r.url || r.file)}">${esc(r.url ? `${r.name} ↗` : r.name)}</button>`).join("") : "";
-    pagesRow.querySelectorAll("button").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openRender", file: list[Number(b.dataset.i)].file }));
+    if (shared.length) pagesRow.innerHTML += `<span class="lbl">${esc(W.sharedTitle)}</span>` + shared.map((r, i) =>
+      `<button type="button" data-shared="${i}" title="${esc(r.file)}">${esc(`${r.name} · ${r.owner}`)}</button>`).join("");
+    pagesRow.querySelectorAll("[data-shared]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openShared", file: shared[Number(b.dataset.shared)].file }));
+    pagesRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openRender", file: list[Number(b.dataset.i)].file }));
   }
 
   // The conversation's working folder (a click changes it) and its
@@ -244,6 +247,7 @@
       + `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4l1.5 1.5h7.5v8.5h-13z"/></svg><span>${esc(s.folder.name || W.folderChoose)}</span></button>`
       + (s.folder.name && s.permissions ? `<button type="button" id="perm">${esc(permLabel(s.permissions))}</button>` : "")
       + (s.folder.name ? `<button type="button" id="owndash" title="${esc(W.dashboardOwnHint)}">${esc(W.dashboardOwn)}</button>` : "")
+      + (s.canShare ? `<button type="button" id="share" title="${esc(W.shareHint)}">${esc(W.share)}</button>` : "")
       + list.map((d, i) => `<span class="dash ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""}`
         + ` title="${esc(`${d.state === "running" || d.state === "page" ? W.dashboardOpen : W.dashboardStart}\n${d.file}`)}">`
         + `${d.state === "page" ? "" : `<i aria-hidden="true">${d.state === "running" ? "●" : d.state === "starting" ? "…" : "▶"}</i> `}${esc(d.name)}</button>`
@@ -251,6 +255,7 @@
     $("wd").onclick = () => vscode.postMessage({ type: "folder" });
     folderRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.i)].file }));
     folderRow.querySelectorAll("[data-stop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.stop)].file, stop: true }));
+    if ($("share")) $("share").onclick = () => vscode.postMessage({ type: "share" });
     if ($("owndash")) $("owndash").onclick = () => vscode.postMessage({ type: "ownDashboard" });
   }
 

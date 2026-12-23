@@ -41,6 +41,7 @@ export function showPage(file: string, lang: Lang, title = basename(file)): void
   };
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, basename(file)));
   watcher.onDidChange(draw);
+  watcher.onDidCreate(draw);          // replaced whole, as a shared page is
   open.set(file, panel);
   panel.onDidDispose(() => { watcher.dispose(); open.delete(file); });
   draw();
