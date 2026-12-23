@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2 — 2026-12-23
+
+- Fixed: a chat with a pasted picture showed empty, and its folder could not be changed (1.3.0, 1.3.1).
+
 ## 1.3.1 — 2026-12-23
 
 - One Dashboard button, nothing beside it: it opens the chat's dashboard; a chat that has only a page or an app from before opens that.

@@ -20,5 +20,5 @@
       + shown.map((p) => one([p], `${face(p)}<i>${p.writes ? PENCIL : EYE}</i>`)).join("") + (rest.length ? one(rest, `<b>+${rest.length}</b>`) : "") + "</span>";
   }
 
-  globalThis.bhPeople = { people, face, PENCIL, EYE };
+  globalThis.bhPeople = { people, face, picture, PENCIL, EYE };
 })();
