@@ -27,6 +27,7 @@ const get = async (n: number, path: string) => { say({ get: n, path }); const m 
 
 test("the page is the panel's, with its way back; only its own files are served", async () => {
   const page = await get(1, "");
+  assert.match(page.body, /questions here are recorded/);
   assert.match(page.body, /connect-src 'self';.*script-src 'nonce-/); assert.match(page.body, /media\/lab\.js.*media\/markdown\.js.*media\/chat\.js/s);
   assert.equal((await get(2, "media/lab.js")).status, 200);
   for (const [n, path] of ["package.json", "../home/maqi.chat", "media/../package.json", "/etc/passwd", "media/platform/maqi-status.py", "media/none.js"].entries()) assert.equal((await get(10 + n, path)).status, 404, path);
