@@ -202,7 +202,7 @@
   strip.onclick = (ev) => {
     const el = ev.target.closest(".tab"), b = ev.target.closest("button"), id = Number(el?.dataset.id);
     if (b?.dataset.shared) vscode.postMessage({ type: "openShared", file: b.dataset.shared });
-    else if (b?.matches("[data-more]")) vscode.postMessage({ type: "pick", what: "shared" });
+    else if (b?.matches("[data-more]")) vscode.postMessage({ type: "pickShared" });
     else if (b?.matches(".x")) vscode.postMessage({ type: "closeTab", id });
     else if (b?.matches(".ren")) renameTab(el, id);
     else if (el && id !== lastState?.tab && !editing) vscode.postMessage({ type: "tab", id });
@@ -256,20 +256,19 @@
   let shownTab = 0;       // another tab shown: its entries do not fade in
 
   // This chat's row: where it works (and what its assistant may do, when not
-  // the default), its dashboard, what runs, its other pages; then who is in it.
+  // the default), its dashboard, an app that runs; then who is in it.
   const ICON = (d) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
   const FOLDER = ICON("M1.5 3h4l1.5 1.5h7.5v8.5h-13z"), BOARD = ICON("M2 2.5h5v6H2zM9 2.5h5v3.5H9zM9 8h5v5.5H9zM2 10.5h5v3H2z");
-  const SHIELD = ICON("M8 1.8 13 3.6v4c0 3-2 5.3-5 6.6-3-1.3-5-3.6-5-6.6v-4z"), PAGES = ICON("M5.5 1.5h5l3 3v7h-8zM10.5 1.5v3h3M5.5 4.5h-3v10h8v-3");
+  const SHIELD = ICON("M8 1.8 13 3.6v4c0 3-2 5.3-5 6.6-3-1.3-5-3.6-5-6.6v-4z");
   const row = $("folder");
   let rowDrawn = "";
   function chatRow(s) {
     row.hidden = !s.signedIn;
-    const now = JSON.stringify([s.signedIn, s.folder, s.python, s.permissions, s.reading, s.theirs, s.dashboards, s.renders, s.hasDashboard, s.canShareChat, s.sharedWith]);
+    const now = JSON.stringify([s.signedIn, s.folder, s.python, s.permissions, s.reading, s.theirs, s.running, s.hasDashboard, s.canShareChat, s.sharedWith]);
     if (row.hidden || now === rowDrawn) return;
     rowDrawn = now;
     const chosen = Boolean(s.folder?.name), p = s.permissions;
-    const list = [...(s.dashboards || []).map((d) => ({ ...d, type: "dashboard" })), ...(s.renders || []).map((r) => ({ ...r, type: "openRender", state: "page" }))];
-    const live = list.filter((d) => d.state === "running" || d.state === "starting"), others = list.filter((d) => !live.includes(d));
+    const live = s.running || [];
     const pill = (attr, title, inside, cls = "") => `<button type="button" class="pill2 ${cls}" ${attr} title="${esc(title)}">${inside}</button>`;
     const strict = !p ? "" : p.inside === "ask" ? W.permShortAsk : p.inside === "read" ? W.permShortRead : "";
     const allowed = !p ? "" : `${W.permInside}: ${{ free: W.permFree, ask: W.permAsk, read: W.permRead }[p.inside]}\n${W.permOutside}: ${p.outside === "ask" ? W.permAskOut : W.permRefuse}${p.grants.length ? `\n${W.permAlways}: ${p.grants.length}` : ""}`;
@@ -279,19 +278,16 @@
         `${FOLDER}<span>${esc(s.folder.name)}</span>` + (strict || p?.outside === "refuse" || p?.grants.length ? `<em>${SHIELD}${strict ? `<span class="w">${esc(strict)}</span>` : ""}</em>` : ""));
     const board = s.hasDashboard ? pill('id="owndash"', W.dashboardTheirHint, `${BOARD}<span class="w">${esc(W.dashboardOwn)}</span>`)
       : chosen && !s.reading ? pill('id="owndash"', W.dashboardOwnHint, `${BOARD}<span class="w">+ ${esc(W.dashboardOwn)}</span>`, "none") : "";
-    const runs = live.map((d) => `<span class="run ${d.state}"><button type="button" data-i="${list.indexOf(d)}" ${d.state === "starting" ? "disabled" : ""} title="${esc(`${W.dashboardOpen}\n${d.file}`)}"><i aria-hidden="true">${d.state === "running" ? "●" : "…"}</i> ${esc(d.name)}</button>`
-      + `<button type="button" class="stop" data-stop="${list.indexOf(d)}" title="${esc(W.dashboardStop)}" aria-label="${esc(`${W.dashboardStop} ${d.name}`)}">■</button></span>`).join("");
-    const more = others.length === 1 ? pill(`data-i="${list.indexOf(others[0])}"`, `${others[0].state === "stopped" ? W.dashboardStart : W.dashboardOpen}\n${others[0].url || others[0].file}`, `${others[0].state === "stopped" ? "▶" : PAGES}<span>${esc(others[0].name)}</span>`)
-      : others.length ? pill('id="pages"', `${W.morePages}\n${others.map((d) => d.name).join("\n")}`, `${PAGES}<span>${others.length}</span>`) : "";
-    row.innerHTML = `<span class="what">${place}${board}${runs}${more}</span>`
+    const runs = live.map((d, i) => `<span class="run ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""} title="${esc(`${W.dashboardOpen}\n${d.file}`)}"><i aria-hidden="true">${d.state === "running" ? "●" : "…"}</i> ${esc(d.name)}</button>`
+      + `<button type="button" class="stop" data-stop="${i}" title="${esc(W.dashboardStop)}" aria-label="${esc(`${W.dashboardStop} ${d.name}`)}">■</button></span>`).join("");
+    row.innerHTML = `<span class="what">${place}${board}${runs}</span>`
       + people({ people: s.sharedWith, add: s.canShareChat && !s.reading ? W.shareChat : "", hint: s.theirs ? W.joinedInHint : W.shareWithHint, fixed: s.theirs });
     const on = (q, f) => row.querySelectorAll(q).forEach((b) => b.onclick = () => f(b));
     on("#choose", () => vscode.postMessage({ type: "folder" }));
     on("#wd", () => { permOpen = !permOpen; permissions(lastState); });
     on("#owndash", () => vscode.postMessage({ type: "ownDashboard" }));
-    on("#pages", () => vscode.postMessage({ type: "pick", what: "pages" }));
-    on("[data-i]", (b) => { const d = list[Number(b.dataset.i)]; vscode.postMessage({ type: d.type, file: d.file }); });
-    on("[data-stop]", (b) => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.stop)].file, stop: true }));
+    on("[data-i]", (b) => vscode.postMessage({ type: "dashboard", file: live[Number(b.dataset.i)].file }));
+    on("[data-stop]", (b) => vscode.postMessage({ type: "dashboard", file: live[Number(b.dataset.stop)].file, stop: true }));
     on(".people button", () => vscode.postMessage({ type: "share" }));
   }
 

@@ -5,7 +5,7 @@
 // marimo app is served. No VS Code here: the panel opens the page or address.
 import { randomBytes } from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { DASHBOARD } from "./sharing.ts";
 import { createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -62,20 +62,29 @@ export function dashboardsIn(folder: string): Dashboard[] {
 // assistant from the person's data. The example alone, as the first versions
 // put it there, is not one (owner, 2026-12-23: "draw from my data").
 const BUILD_MS = 60_000;
-export const pageOf = (folder: string, name: string): string => join(folder, "dashboards", name, DASHBOARD);
+// A folder that is itself one dashboard's (dashboards/<x>/) holds it directly.
+export const pageOf = (folder: string, name: string): string =>
+  join(basename(dirname(folder)) === "dashboards" ? folder : join(folder, "dashboards", name), DASHBOARD);
+// One named after its folder, as until 1.2, takes the standard name; the
+// newer of the two is kept as it, a recipe of then still writes the old one.
+function settle(page: string): void {
+  const before = join(dirname(page), `${basename(dirname(page))}.html`), at = (f: string) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  if (at(before) > at(page)) renameSync(before, page);
+}
 export function hasOwn(folder: string, name: string, starter: string): boolean {
   const page = pageOf(folder, name), build = join(dirname(page), "build.py");
+  settle(page);
   if (!existsSync(build)) return existsSync(page);
   const data = (file: string) => /^def data\(.*?(?=^def )/ms.exec(readFileSync(file, "utf8"))?.[0];
   return data(build) !== data(join(starter, "build.py"));
 }
 export async function ownPage(folder: string, name: string, python: string): Promise<string> {
-  const page = pageOf(folder, name), build = join(dirname(page), "build.py"), before = join(dirname(page), `${name}.html`);
-  const named = () => { if (!existsSync(page) && existsSync(before)) renameSync(before, page); return existsSync(page); };   // as 1.2 called it
-  if (named()) return page;
+  const page = pageOf(folder, name), build = join(dirname(page), "build.py");
+  settle(page);
+  if (existsSync(page)) return page;
   await new Promise<void>((resolve, reject) => execFile(python, [build], { cwd: folder, timeout: BUILD_MS }, (e, _out, said) =>
     (e ? reject(new Error(said.trim().split("\n").slice(-6).join("\n") || e.message)) : resolve())));
-  named();
+  settle(page);
   return page;
 }
 

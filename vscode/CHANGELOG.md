@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-23
+
+- One Dashboard button, nothing beside it: it opens the chat's dashboard; a chat that has only a page or an app from before opens that.
+- A dashboard named after its folder takes the standard name, dashboard.html.
+
 ## 1.3.0 — 2026-12-23
 
 - Two rows at the top instead of four: the chats, then this chat: its folder, its dashboard and who is in it. A click on the folder changes it and what the assistant may do; permissions show only when they are not the usual ones.

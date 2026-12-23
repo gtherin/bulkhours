@@ -688,23 +688,16 @@ test("a session is named at its first question; its agent is told its name and r
   const s = p.last();
   assert.equal(s.tabs[0].name, "whoami-now");
   assert.deepEqual(texts(s).at(-1), `whoami-now|${join(state, "sessions", "whoami-now")}`);
-  // its pages: the html files of its renders folder, as links in the panel
-  assert.deepEqual(s.renders, []);
-  writeFileSync(join(state, "sessions", "whoami-now", "renders", "explorer.html"), "<p>hi</p>");
-  await new Promise((r) => setTimeout(r, 2100));
-  await p.send({ type: "model", model: "fast" });
-  assert.deepEqual(p.last().renders.map((x: any) => x.name), ["explorer.html"]);
-  await p.send({ type: "openRender", file: "/etc/passwd" });
-  await p.send({ type: "openRender", file: p.last().renders[0].file });
-  assert.deepEqual(pages, [join(state, "sessions", "whoami-now", "renders", "explorer.html")], "only a listed page opens");
-  // a served page: a .url file, opened as an address
-  writeFileSync(join(state, "sessions", "whoami-now", "renders", "dashboard.url"), "http://localhost:8501/\n");
-  await new Promise((r) => setTimeout(r, 2100));
-  await p.send({ type: "model", model: "fast" });
-  const served = p.last().renders.find((x: any) => x.name === "dashboard");
-  assert.equal(served.url, "http://localhost:8501/");
-  await p.send({ type: "openRender", file: served.file });
-  assert.deepEqual(links, ["http://localhost:8501/"]);
+  // Its page from before 1.3 and a served one: behind the one Dashboard button.
+  const renders = join(state, "sessions", "whoami-now", "renders"), offered: string[][] = [];
+  writeFileSync(join(renders, "explorer.html"), "<p>hi</p>");
+  await p.send({ type: "ownDashboard" });
+  assert.equal(pages.at(-1), join(renders, "explorer.html"));
+  writeFileSync(join(renders, "monitor.url"), "http://localhost:8501/\n");
+  pickFrom = (items) => { offered.push(items.map((x: any) => x.label).sort()); return items.find((x: any) => x.label === "monitor"); };
+  await p.send({ type: "ownDashboard" });
+  pickFrom = () => undefined;
+  assert.deepEqual([offered, links], [[["explorer.html", "monitor"]], ["http://localhost:8501/"]]);
   const read = () => JSON.parse(readFileSync(join(state, "sessions", "whoami-now", "session.json"), "utf8"));
   assert.deepEqual([read().state, read().questions, read().title, read().name], ["idle", 1, "whoami now", "whoami-now"]);
   const turn = p.send({ type: "send", text: "wait" });
@@ -876,7 +869,7 @@ test("each chat has its own working folder, changed at any time, with the conver
   await p.send({ type: "folder" });
   assert.equal(p.last().tabs.length, 2, "the same chat, no new one");
   assert.deepEqual(p.last().folder, { name: "project-a", path: project });
-  assert.deepEqual(p.last().dashboards.map((d: any) => d.name), ["mine"]);
+  assert.equal(p.last().hasDashboard, true, "the folder's own");
   assert.match(texts(p.last()).at(-1), /now works in .*project-a/);
   await p.send({ type: "send", text: "go on" });
   await eventually(() => /The conversation so far/.test(said(p)));
@@ -885,7 +878,7 @@ test("each chat has its own working folder, changed at any time, with the conver
   assert.equal(said(p), `${project}|read-only`);
 
   await p.send({ type: "tab", id: two });
-  assert.deepEqual([p.last().folder.path, p.last().dashboards], [top, []], "the other chat keeps its folder");
+  assert.deepEqual([p.last().folder.path, p.last().hasDashboard], [top, false], "the other chat keeps its folder");
 
   // After a reload it is still there, and the history of the open folder lists it.
   const again = panel(true, "en", "IPSA", { workspace, state });
@@ -925,7 +918,7 @@ test("a home is refused as working folder; the folder dialog chooses another", a
   assert.equal(p.view.workingFolder(), dialog, "dismissed: unchanged");
 });
 
-test("the folder's dashboards are buttons: one starts and opens, stops, or says why it did not start", async () => {
+test("an app of the folder is behind the Dashboard button: it starts and opens, stops, or says why it did not start", async () => {
   const project = mkdtempSync(join(tmpdir(), "bh-dash-"));
   mkdirSync(join(project, "dashboards"));
   writeFileSync(join(project, "dashboards", "news.py"), "import streamlit as st\n");
@@ -933,23 +926,17 @@ test("the folder's dashboards are buttons: one starts and opens, stops, or says 
   settings.defaultInterpreterPath = fileURLToPath(new URL("./fixtures/fake-python.sh", import.meta.url));
   const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", project]]) });
   await p.send({ type: "ready" });
-  assert.deepEqual(p.last().dashboards, [{ name: "news", file, state: "stopped" }]);
+  assert.deepEqual([p.last().running, p.last().hasDashboard], [[], true]);
   const before = links.length;
   await p.send({ type: "dashboard", file: "/etc/hosts" });
-  assert.equal(links.length, before, "only a listed dashboard runs");
-  await p.send({ type: "dashboard", file });
+  assert.equal(links.length, before, "only one that runs is reached by its name");
+  await p.send({ type: "ownDashboard" });
   assert.match(links.at(-1)!, /^http:\/\/localhost:\d+\/[0-9a-f]{48}\/$/);
-  assert.equal(p.last().dashboards[0].state, "running");
+  assert.equal(p.last().running[0].state, "running");
   await p.send({ type: "dashboard", file, stop: true });
-  await eventually(() => p.last().dashboards[0].state === "stopped");
-  // One button for the pages and stopped apps: the list it opens starts the one picked.
-  let offered: string[] = [];
-  pickFrom = (items) => { offered = items.map((x: any) => x.label); return undefined; };
-  await p.send({ type: "pick", what: "pages" });
-  pickFrom = () => undefined;
-  assert.deepEqual(offered, ["news"]);
+  await eventually(() => p.last().running.length === 0);
   settings.defaultInterpreterPath = "/nowhere/python";
-  await p.send({ type: "dashboard", file });
+  await p.send({ type: "ownDashboard" });
   assert.match(p.last().transcript.at(-1).text, /dashboard news did not open: .*ENOENT/);
   delete settings.defaultInterpreterPath;
 });
@@ -974,10 +961,9 @@ test("each chat has its own dashboard, drawn from the person's data: until then 
   writeFileSync(join(dir, "build.py"), "from pathlib import Path\nh = Path(__file__).parent\n(h / f'{h.name}.html').write_text('<p>mine</p>')\n");
   await p.send({ type: "ownDashboard" });
   assert.deepEqual([written().length, readFileSync(page, "utf8")], [2, "<p>mine</p>"]);
-  assert.deepEqual(p.last().dashboards, [], "its own button, not listed twice");
   assert.equal(p.last().hasDashboard, true);
   await p.send({ type: "newChat" });
-  assert.deepEqual(p.last().dashboards, [], "another chat's is opened from that chat");
+  assert.equal(p.last().hasDashboard, false, "another chat's is opened from that chat");
   delete settings.defaultInterpreterPath;
 });
 
@@ -993,7 +979,8 @@ test("a dashboard shared by itself before 1.3 still shows who has it, and can be
     const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", project]]) });
     p.view.etc = home;
     await p.send({ type: "ready" });
-    await p.send({ type: "dashboard", file });
+    await p.send({ type: "ownDashboard" });
+  assert.equal(pages.at(-1), file);
     assert.deepEqual([sharing.of(file).add, sharing.of(file).people], ["", []], "a page that is no chat's is not shared anew");
     const me = p.view.me;
     share(groupsOf(home, me, home)[0], me, { kind: "dashboard", name: "ports", file: realpathSync(file) }, ["carla"]);
