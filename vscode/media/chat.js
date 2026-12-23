@@ -77,20 +77,34 @@
     return `<div class="head by">${by === s.me ? "" : `<span class="name">${esc(by)}</span>`}${clock(e.at)}<span class="face" title="${esc(by)}">${face({ avatar: (s.faces || {})[by] || "", name: by })}</span></div>`;
   }
   // Each entry, under its head: `enter` gives the new ones their arrival.
-  function entries(list, s, enter = () => false) {
+  // Thinking is open, a command's output folded; what the person opens or
+  // closes stays so: the log is drawn again at every chunk of an answer.
+  const folds = new Map();
+  function folded(html, key) {
+    let k = 0;
+    return html.replace(/<details( [^>]*)?>/g, (_, had = "") => {
+      const id = `${key}.${k++}`, open = folds.has(id) ? folds.get(id) : / open$/.test(had);
+      return `<details${had.replace(/ open$/, "")} data-fold="${id}"${open ? " open" : ""}>`;
+    });
+  }
+  log.addEventListener("click", (e) => {
+    const box = e.target.closest?.("summary")?.parentElement;
+    if (box?.dataset.fold) folds.set(box.dataset.fold, !box.open);
+  });
+  function entries(list, s, enter = () => false, part = "") {
     let ask;
     return list.map((e, i) => {
       let head = "";
       if (e.kind === "user") { ask = e; head = asker(e, s); }
       else if (ask && ask.model && e.kind !== "notice") { const by = label(ask.model, s); head = `<div class="head">${mark(by)}<span class="name">${esc(by)}</span>${clock(ask.done)}</div>`; ask = undefined; }
-      return head + entry(e).replace(/^<(\w+) class="/, (m) => (enter(i) ? `${m}enter ` : m));
+      return head + folded(entry(e), `${s.tab}/${part}${i}`).replace(/^<(\w+) class="/, (m) => (enter(i) ? `${m}enter ` : m));
     }).join("");
   }
   function entry(e) {
     switch (e.kind) {
       case "user": return `<div class="msg user">${(e.images || []).length ? `<div class="imgs">${e.images.map(picture).join("")}</div>` : ""}${inline(e.text)}</div>`;
       case "agent": return `<div class="msg agent">${markdown(e.text)}</div>`;
-      case "thought": return `<details class="thought"><summary>${esc(W.thinking)}</summary>${markdown(e.text)}</details>`;
+      case "thought": return `<details class="thought" open><summary>${esc(W.thinking)}</summary>${markdown(e.text)}</details>`;
       case "plan": return `<ol class="plan">${e.entries.map((p) => `<li class="${p.status}">${esc(p.content)}</li>`).join("")}</ol>`;
       case "notice": return `<div class="notice">${esc(e.text)}</div>`;
       case "tool": return tool(e);
@@ -375,7 +389,7 @@
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const switched = s.tab !== shownTab;
     if (switched) { shownTab = s.tab; shown = s.transcript.length; }
-    if (s.transcript.length < shown) shown = 0;
+    if (s.transcript.length < shown) { shown = 0; for (const id of folds.keys()) if (id.startsWith(`${s.tab}/`)) folds.delete(id); }
     log.innerHTML = s.transcript.length
       ? entries(s.transcript, s, (i) => i >= shown)
       : `<div class="welcome"><h2>${esc(W.title)}</h2><p>${esc(W.emptyChat)}</p><div class="suggest">`
@@ -389,7 +403,7 @@
     else if (s.pending) log.innerHTML += `<div class="pending"><p>${esc(W.pendingHint)}</p><button type="button" id="runpending">▶ ${esc(W.runPending)}</button></div>`;
     else if (s.busy) log.innerHTML += `<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
       + `<span class="name">${esc(writer)}</span> <span class="verb">${esc(W.thinkingVerb)}</span><span class="activity"></span></div>`;
-    else if (s.asked) log.innerHTML += `${entries(s.asked.entries, s)}<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
+    else if (s.asked) log.innerHTML += `${entries(s.asked.entries, s, undefined, "asked")}<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
       + `<span class="name">${esc(s.asked.by)}</span> <span class="verb">${esc(W.isAsking)}</span></div>`;
     if (s.reading) log.innerHTML += `<div class="pending"><p>${esc((s.reading.ended ? W.readingEnded : s.reading.mayWrite ? W.readingMayWrite : W.readingOf).replace("{owner}", s.reading.owner))}</p>`
       + (s.reading.ended ? "" : (s.reading.mayWrite ? `<button type="button" id="join">${esc(W.join)}</button> ` : "") + `<button type="button" id="readcopy"${s.reading.mayWrite ? ` class="second"` : ""}>${esc(W.readingCopy)}</button><p class="after">${esc(W.readingHint)}</p>`) + `</div>`;

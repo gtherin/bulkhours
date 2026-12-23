@@ -647,6 +647,14 @@ test("a chat keeps its dashboard when its folder changes, one without can take o
     assert.equal(pages.at(-1), join(kept, "dashboard.html"));
     assert.deepEqual([p.last().hasDashboard, tab().permissions.grants.map((g: any) => g.of)], [true, [realpathSync(kept)]]);
     assert.match(await tab().noteFor({}), /dashboards\/ships\/dashboard\.html\] This conversation's dashboard, it exists/);
+    const again = async () => /\[dashboard:[^\n]*/.exec(await tab().noteFor({ resumed: true }))?.[0] ?? "";
+    assert.equal(await again(), "", "told once");
+    for (const f of ["build.py", "page.html"]) writeFileSync(join(kept, f), "");
+    assert.match(await again(), /one more entry of `views` in its page\.html, never another HTML file.*never delete or move build\.py.*build\.py beside it writes it/);
+    unlinkSync(join(kept, "build.py"));
+    assert.match(await again(), /No build\.py is beside it.*write build\.py and page\.html beside it again/, "deleted: said at the next question");
+    tab().toldBoard = "";
+    assert.match(await again(), /never another HTML file/, "and after a reload, to an agent that comes back");
     tab().move(code);
     assert.equal(tab().pageDir(), kept);
     assert.equal(p.view.store.read(tab().conversation.file)!.board, kept, "and in its record");
@@ -1201,6 +1209,11 @@ test("two people write in one chat: one at a time, each named, each agent told w
     assert.throws(() => ct.within(join(lock.page, "way-out/p/x.py"), lock), /not open/);
     unlinkSync(join(lock.page, "way-out"));
     assert.equal((p.view as any).active.lock, undefined, "ann's own chat is as before");
+    const named = (cwd: string) => { const v = c.view as any, read = v.store.read; v.store.read = () => ({ header: { cwd } }); try { return v.sharedFolder(ct.shared); } finally { v.store.read = read; } };
+    const others = mkdtempSync(join(tmpdir(), "bh-other-")), project = join(others, "work"), team = join(home, "shared/research");
+    for (const d of [project, join(team, "ports")]) mkdirSync(d, { recursive: true });
+    assert.deepEqual([others, home, dirname(home), join(home, "p"), team, join(home, "shared"), "/", "/nowhere"].map(named), Array(8).fill(undefined), "no home, whoever's, and no whole team folder");
+    assert.equal(named(project), realpathSync(project), "a project of ann's that is open to carla");
     // The chat's one dashboard: ann's reaches carla, carla's change reaches ann.
     const boards = [p, c].map((x) => { const tab = (x.view as any).active; return join(tab.pageDir(), "dashboard.html"); });
     assert.notEqual(boards[0], boards[1]);

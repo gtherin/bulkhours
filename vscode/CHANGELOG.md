@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1 — 2026-12-23
+
+- Security: a home, whoever's, or a whole team folder is never opened to a colleague's assistant as the chat's folder.
+- A new tab always goes in the chat's own `dashboard.html`, never in another page, and the assistant keeps the files that build it. When they are missing it writes them again from the page first.
+- Questions asked before 1.5.0 show their time too, once it was found in the agent's own log.
+- Thinking is shown open. Anything opened or closed in a chat stays so while the answer is being written.
+
 ## 1.6.0 — 2026-12-23
 
 - Security: in a colleague's chat, the assistant opens that chat's folder and its dashboard, and nothing else: not the person's other files, not the licensed data, not the web, for commands too. The folder and the permissions cannot be changed there. The kernel enforces it; where it cannot, the assistant does not start.
