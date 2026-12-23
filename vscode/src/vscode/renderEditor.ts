@@ -27,10 +27,12 @@ function run(cmd: string, args: string[], cwd: string): Promise<Result & { missi
 // shown again when the file changes. One tab per page.
 const open = new Map<string, vscode.WebviewPanel>();
 // Who a page is shared with, and the question that changes it: the chat's own.
-export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; ask: (file: string) => Promise<void>; latest: () => void };
+export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; title: (file: string) => string | undefined; ask: (file: string) => Promise<void>; latest: () => void };
 const told = new Map<string, string>();
 export function tellPages(sharing: PageSharing): void {
   for (const [file, panel] of open) {
+    const title = sharing.title(file);
+    if (title && title !== panel.title) panel.title = title;
     const state = sharing.of(file), now = JSON.stringify(state);
     if (told.get(file) === now) continue;
     told.set(file, now);
@@ -42,7 +44,7 @@ export function showPage(file: string, lang: Lang, sharing: PageSharing, title =
   const existing = open.get(file);
   if (existing) { existing.reveal(undefined, true); return; }
   const dir = vscode.Uri.file(dirname(file));
-  const panel = vscode.window.createWebviewPanel("gateka.page", title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+  const panel = vscode.window.createWebviewPanel("gateka.page", sharing.title(file) ?? title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
     { enableScripts: true, localResourceRoots: [dir], retainContextWhenHidden: true });
   const asset = (name: string) => readFileSync(join(sharing.media, name), "utf8");
   const parts = { people: asset("people.js"), page: asset("page.js"), css: asset("people.css") };

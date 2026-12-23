@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0 — 2026-12-23
+
+- Security: in a colleague's chat, the assistant opens that chat's folder and its dashboard, and nothing else: not the person's other files, not the licensed data, not the web, for commands too. The folder and the permissions cannot be changed there. The kernel enforces it; where it cannot, the assistant does not start.
+- Security: a dashboard script changed by a colleague is laid beside the owner's (`build.proposed.txt`) and no longer replaces it.
+- In a shared chat, everybody who may edit sees the messages waiting their turn, with who wrote them and when.
+- An answer being written in one window shows in the person's other windows too.
+- A dashboard's tab is named after its chat, `ds-<chat>`, and follows when the chat is renamed.
+- **+** and **All chats** (back in the ⋯ menu) list every chat, whatever its folder: open, archived (no longer in a tab), shared with you.
+
 ## 1.5.0 — 2026-12-23
 
 - Each question shows the picture of who asked and when; each answer shows which model wrote it, with a mark of its own, and when it finished. Messages written before this version have no time.

@@ -49,6 +49,13 @@ export function stateRoot(env: Record<string, string | undefined>, home: string,
   return join(env.XDG_STATE_HOME || join(home, ".local", "state"), chosen.name || "gateka");
 }
 
+// Where the same person's chats may also be: the other of the two places above,
+// written to by a window with another setting. None when a place is imposed.
+export function otherRoots(env: Record<string, string | undefined>, home: string, name: string, root: string): string[] {
+  if (env.GATEKA_STATE_HOME) return [];
+  return [join(env.XDG_STATE_HOME || join(home, ".local", "state"), name), join(home, `.${name}`)].filter((d) => existsSync(d) && real(d) !== real(root));
+}
+
 export type Header = { agent: string; session: string; model: string; school: string; cwd: string; name?: string };
 export type Line =
   | ({ t: "header"; v: 1; created: string } & Header)
@@ -167,7 +174,10 @@ let seq = 0;
 
 export class ConversationStore {
   private readonly root: string;
-  constructor(root: string) { this.root = root; }
+  private readonly others: string[];
+  constructor(root: string, others: string[] = []) {
+    this.others = others;
+    this.root = root; }
 
   private dir(cwd: string): string {
     return join(this.root, "conversations", createHash("sha256").update(cwd).digest("hex").slice(0, 16));
@@ -231,18 +241,22 @@ export class ConversationStore {
   }
 
   // Where a shared chat's dashboard is kept for who only reads it.
+  // What the assistant of who writes in a colleague's chat keeps for itself.
+  lockedDir(shared: string): string { return this.pagesDir(shared).replace(/shared-pages(?=[^/\\]*[/\\][^/\\]*$)/, "shared-agents"); }
   pagesDir(shared: string): string { return join(this.root, "shared-pages", createHash("sha256").update(dirname(shared)).digest("hex").slice(0, 16)); }
 
   // Every record of the state folder, oldest first (file names begin with
   // their time), whatever folder holds it.
   private all(): string[] {
-    const base = join(this.root, "conversations");
-    if (!existsSync(base)) return [];
     const out: string[] = [];
-    for (const d of readdirSync(base)) {
-      let names: string[];
-      try { names = readdirSync(join(base, d)); } catch { continue; }
-      for (const f of names) if (f.endsWith(".jsonl")) out.push(join(base, d, f));
+    for (const base of [this.root, ...this.others].map((r) => join(r, "conversations"))) {
+      let dirs: string[] = [];
+      try { dirs = readdirSync(base); } catch { /* none kept there */ }
+      for (const d of dirs) {
+        let names: string[];
+        try { names = readdirSync(join(base, d)); } catch { continue; }
+        for (const f of names) if (f.endsWith(".jsonl")) out.push(join(base, d, f));
+      }
     }
     return out.sort((a, b) => (basename(a) < basename(b) ? -1 : basename(a) > basename(b) ? 1 : 0));
   }
@@ -383,9 +397,10 @@ export class ConversationStore {
     return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, board, conversation: new Conversation(file) } : undefined;
   }
 
-  // The project's conversations that hold at least one question, newest first.
-  list(cwd: string, within = false): Summary[] {
-    return this.files(cwd, within).map((file) => {
+  // The project's conversations that hold at least one question, newest first;
+  // every project's without one.
+  list(cwd?: string, within = false): Summary[] {
+    return (cwd === undefined ? this.all() : this.files(cwd, within)).map((file) => {
       const o = this.read(file);
       return o && o.questions ? { file, title: o.title, name: o.name, fresh: o.pending && !o.started, updated: statSync(file).mtimeMs, agent: o.header.agent,
         model: o.header.model, questions: o.questions, cwd: o.header.cwd } : undefined;

@@ -295,11 +295,12 @@
     const strict = !p ? "" : p.inside === "ask" ? W.permShortAsk : p.inside === "read" ? W.permShortRead : "";
     const allowed = !p ? "" : `${W.permInside}: ${{ free: W.permFree, ask: W.permAsk, read: W.permRead }[p.inside]}\n${W.permOutside}: ${p.outside === "ask" ? W.permAskOut : W.permRefuse}${p.grants.length ? `\n${W.permAlways}: ${p.grants.length}` : ""}`;
     const place = s.reading ? `<span class="only">${EYE}${esc(W.readOnly)}</span>`
+      : s.folder?.fixed ? `<span class="only" title="${esc(chosen ? `${W.folderFixed}\n${s.folder.path}` : W.folderNoneHint)}">${SHIELD}${esc(chosen ? s.folder.name : W.folderNone)}</span>`
       : !chosen ? pill('id="choose"', W.folderTitle, `${FOLDER}<span>${esc(W.folderChoose)}</span>`, "go")
       : pill('id="wd" aria-expanded="false" aria-controls="permissions"', [W.folderTitle, s.folder.path, s.python && `${W.python}: ${s.python}`, allowed].filter(Boolean).join("\n"),
         `${FOLDER}<span>${esc(s.folder.name)}</span>` + (strict || p?.outside === "refuse" || p?.grants.length ? `<em>${SHIELD}${strict ? `<span class="w">${esc(strict)}</span>` : ""}</em>` : ""));
     const board = s.hasDashboard ? pill('id="owndash"', W.dashboardTheirHint, `${BOARD}<span class="w">${esc(W.dashboardOwn)}</span>`)
-      : chosen && !s.reading ? pill('id="owndash"', W.dashboardOwnHint, `${BOARD}<span class="w">+ ${esc(W.dashboardOwn)}</span>`, "none") : "";
+      : (chosen || s.folder?.fixed) && !s.reading ? pill('id="owndash"', W.dashboardOwnHint, `${BOARD}<span class="w">+ ${esc(W.dashboardOwn)}</span>`, "none") : "";
     const runs = live.map((d, i) => `<span class="run ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""} title="${esc(`${W.dashboardOpen}\n${d.file}`)}"><i aria-hidden="true">${d.state === "running" ? "●" : "…"}</i> ${esc(d.name)}</button>`
       + `<button type="button" class="stop" data-stop="${i}" title="${esc(W.dashboardStop)}" aria-label="${esc(`${W.dashboardStop} ${d.name}`)}">■</button></span>`).join("");
     row.innerHTML = `<span class="what">${place}${board}${runs}</span>`
@@ -393,7 +394,7 @@
     if (s.reading) log.innerHTML += `<div class="pending"><p>${esc((s.reading.ended ? W.readingEnded : s.reading.mayWrite ? W.readingMayWrite : W.readingOf).replace("{owner}", s.reading.owner))}</p>`
       + (s.reading.ended ? "" : (s.reading.mayWrite ? `<button type="button" id="join">${esc(W.join)}</button> ` : "") + `<button type="button" id="readcopy"${s.reading.mayWrite ? ` class="second"` : ""}>${esc(W.readingCopy)}</button><p class="after">${esc(W.readingHint)}</p>`) + `</div>`;
     // Asked meanwhile: each goes when its turn comes.
-    log.innerHTML += (s.waiting || []).map((w) => `<div class="msg user waits"><span>${esc(w.text)}</span>${w.images ? `<i>${esc(W.waitingImages.replace("{n}", w.images))}</i>` : ""}${s.busy ? `<button type="button" data-hurry="${w.id}" title="${esc(W.waitingHurry)}" aria-label="${esc(W.waitingHurry)}">${ARROW}</button>` : ""}<button type="button" data-drop="${w.id}" title="${esc(W.waitingDrop)}" aria-label="${esc(W.waitingDrop)}">×</button></div>`).join("")
+    log.innerHTML += (s.theirWaiting || []).concat(s.waiting || []).map((w) => `${asker(w, s)}<div class="msg user waits"><span>${esc(w.text)}</span>${w.images ? `<i>${esc(W.waitingImages.replace("{n}", w.images))}</i>` : ""}${s.busy && w.id ? `<button type="button" data-hurry="${w.id}" title="${esc(W.waitingHurry)}" aria-label="${esc(W.waitingHurry)}">${ARROW}</button>` : ""}${w.id ? `<button type="button" data-drop="${w.id}" title="${esc(W.waitingDrop)}" aria-label="${esc(W.waitingDrop)}">×</button>` : ""}</div>`).join("")
       + (s.held && (s.waiting || []).length ? `<button type="button" class="link sendnow" id="sendnow">${esc(W.waitingSend)}</button>` : "");
     log.querySelectorAll("[data-drop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dropWaiting", id: Number(b.dataset.drop) }));
     log.querySelectorAll("[data-hurry]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "sendWaiting", id: Number(b.dataset.hurry) }));

@@ -13,7 +13,8 @@ export type AgentSpec = {
 // `state` is the variant's state folder ($XDG_STATE_HOME/<name>); an agent
 // keeps its files under it, in ${agentHome} (= ${state}/agents/<agent id>).
 export type LaunchVars = { baseUrl: string; apiKey: string; model: string; extensionPath: string; state: string };
-export type Launch = { command: string; args: string[]; env: Record<string, string> };
+// `alone`: nothing of this process's environment goes along, only `env`.
+export type Launch = { command: string; args: string[]; env: Record<string, string>; alone?: boolean };
 
 const PLACEHOLDER = /\$\{([a-zA-Z]+)\}/g;
 
@@ -37,6 +38,18 @@ export function launchFor(spec: AgentSpec, vars: LaunchVars): Launch {
     args: spec.args.map(fill),
     env: Object.fromEntries(Object.entries(spec.env).map(([k, v]) => [k, fill(v)])),
   };
+}
+
+// The same agent, able to open only these folders, whatever it runs. Its home,
+// its sessions and its temporary files are apart too, in `own`.
+export type Lock = { folder: string; page: string; own: string };
+export function locked(launch: Launch, lock: Lock, extensionPath: string): Launch {
+  const rw = [...new Set([lock.folder, lock.page, lock.own])].flatMap((d) => ["--rw", d]);
+  const keep = ["PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []));
+  return { alone: true, command: "/usr/bin/python3",
+    args: ["-I", `${extensionPath}/media/platform/maqi-confine.py`, ...rw, "--ro", extensionPath, "--", launch.command, ...launch.args],
+    env: { ...Object.fromEntries(keep), ...launch.env, HOME: `${lock.own}/home`, TMPDIR: `${lock.own}/tmp`, MAQI_DSH_HOME: `${lock.own}/dsh`,
+      GATEKA_STATE_HOME: lock.own, GATEKA_AGENT_HOME: `${lock.own}/home`, GATEKA_SESSION_DIR: `${lock.own}/session`, GATEKA_SESSION_RENDERS: `${lock.own}/session/renders` } };
 }
 
 export function parseAgents(raw: unknown): AgentSpec[] {

@@ -18,7 +18,7 @@ const { showPage } = await import("../src/vscode/renderEditor.ts");
 test("reload takes the colleagues' last version and draws the page again, changed or not", () => {
   const file = join(mkdtempSync(join(tmpdir(), "page-")), "dashboard.html");
   writeFileSync(file, "<p>one</p>");
-  showPage(file, "en", { media: fileURLToPath(new URL("../media", import.meta.url)), accent: "#fff", of: () => ({ people: [], add: "", hint: "", fixed: true }), ask: async () => {}, latest: () => writeFileSync(file, "<p>two</p>") });
+  showPage(file, "en", { media: fileURLToPath(new URL("../media", import.meta.url)), accent: "#fff", of: () => ({ people: [], add: "", hint: "", fixed: true }), title: () => "ds-ports", ask: async () => {}, latest: () => writeFileSync(file, "<p>two</p>") });
   say({ type: "reload" });
   say({ type: "reload" });
   assert.deepEqual(html.map((h) => /<p>(\w+)/.exec(h)![1]), ["one", "two", "two"]);

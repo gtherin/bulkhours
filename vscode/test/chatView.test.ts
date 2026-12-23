@@ -3,7 +3,7 @@
 // agent is the real fake ACP agent from fixtures/, so the round trip is real.
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,7 +67,18 @@ mock.module("../src/vscode/renderEditor.ts", { namedExports: { showPage: (file: 
 const { ChatView } = await import("../src/vscode/chatView.ts");
 const { hubOf, openIn, putIn, sharesIn } = await import("../src/core/sharing.ts");
 
+process.env.BH_TEST_SECRET = "of the editor";
 const FAKE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
+// The extension's own files, but the kernel's lock stood in for: it says what
+// it was asked to open, then runs the agent. The real one: test/confine.test.ts.
+const EXT = mkdtempSync(join(tmpdir(), "bh-ext-")), LOCKED = join(EXT, "locked.jsonl");
+mkdirSync(join(EXT, "media/platform"), { recursive: true });
+symlinkSync(fileURLToPath(new URL("../media/dashboard", import.meta.url)), join(EXT, "media/dashboard"));
+writeFileSync(join(EXT, "media/platform/maqi-confine.py"), `import json, os, sys
+at = sys.argv.index("--")
+open(${JSON.stringify(LOCKED)}, "a").write(json.dumps({"asked": sys.argv[1:at], "env": dict(os.environ)}) + "\\n")
+os.execvp(sys.argv[at + 1], sys.argv[at + 1:])
+`);
 const key = {
   apiKey: "sk", baseUrl: "https://x/v1", expiresAt: Date.now() + 3600e3, models: ["fast", "code"], defaultModel: "fast",
   agent: { id: "fake", label: "Fake agent", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE],
@@ -99,7 +110,7 @@ function panel(signedIn = true, lang: "fr" | "en" = "en", schoolName = "IPSA",
   let send: (m: unknown) => Promise<void> = async () => {};
   let changed: () => void = () => {};
   const ctx: any = {
-    extensionUri: { fsPath: "/ext" }, extensionPath: fileURLToPath(new URL("..", import.meta.url)),
+    extensionUri: { fsPath: "/ext" }, extensionPath: EXT,
     extension: { packageJSON: { version: "0.1.0" } },
     globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
     workspaceState: { get: (k: string) => workspace.get(k), update: async (k: string, v: unknown) => { workspace.set(k, v); } },
@@ -1172,10 +1183,26 @@ test("two people write in one chat: one at a time, each named, each agent told w
     await eventually(() => who(c).length === 3);
     assert.deepEqual(who(c), [["ann", "from ann"], ["carla", "from carla"], ["ann", "ann again"]]);
 
-    // Ann's folder closed to carla, as a home is: she works in hers.
-    mkdirSync(join(home, "q")); (c.view as any).active.move(join(home, "q"));
+    // Ann's folder is not open to carla: her agent has the dashboard's and
+    // nothing else, and no message of the panel changes that.
+    const ct = (c.view as any).active, lock = ct.lock, asked = JSON.parse(readFileSync(LOCKED, "utf8").trim().split("\n").at(-1)!);
+    assert.equal(lock.folder, lock.page);
+    assert.deepEqual(asked.asked, ["--rw", lock.page, "--rw", lock.own, "--ro", EXT]);
+    assert.deepEqual([asked.env.HOME, asked.env.MAQI_DSH_HOME, asked.env.TMPDIR], [`${lock.own}/home`, `${lock.own}/dsh`, `${lock.own}/tmp`]);
+    assert.equal(asked.env.BH_TEST_SECRET, undefined, "nothing of the editor's environment");
+    mkdirSync(join(home, "q")); dialog = join(home, "q");
+    await c.send({ type: "folder" }); dialog = undefined; ct.move(join(home, "q")); ct.useDashboard(join(home, "q"));
+    await c.send({ type: "permissions", outside: "ask", inside: "ask" });
+    assert.deepEqual([ct.folder, ct.pageDir(), c.last().folder], [lock.page, lock.page, { name: "", path: lock.page, fixed: true }]);
+    const edit = (path: string) => ct.judge({ kind: "edit", locations: [path], rawInput: {} }).decision;
+    assert.deepEqual([edit(join(home, "p/x.py")), edit(join(home, "q/x.py")), edit(join(lock.page, "build.py"))], ["reject", "reject", "allow"]);
+    assert.throws(() => ct.within(join(home, "p/x.py"), lock), /not open in this shared conversation/);
+    symlinkSync(home, join(lock.page, "way-out"));
+    assert.throws(() => ct.within(join(lock.page, "way-out/p/x.py"), lock), /not open/);
+    unlinkSync(join(lock.page, "way-out"));
+    assert.equal((p.view as any).active.lock, undefined, "ann's own chat is as before");
     // The chat's one dashboard: ann's reaches carla, carla's change reaches ann.
-    const boards = [p, c].map((x) => { const tab = (x.view as any).active; return join(tab.folder, "dashboards", tab.name, "dashboard.html"); });
+    const boards = [p, c].map((x) => { const tab = (x.view as any).active; return join(tab.pageDir(), "dashboard.html"); });
     assert.notEqual(boards[0], boards[1]);
     mkdirSync(dirname(boards[0]), { recursive: true });
     writeFileSync(boards[0], "<p>ann's</p>");
@@ -1184,6 +1211,11 @@ test("two people write in one chat: one at a time, each named, each agent told w
     await c.send({ type: "ownDashboard" });
     assert.equal(pages.at(-1), boards[1]);
     assert.deepEqual([sharing.of(boards[1]).fixed, sharing.of(boards[1]).people.map((x: any) => x.name)], [true, ["ann", "simon"]], "the chat's people");
+    await p.send({ type: "rename", id: p.last().tab, title: "Harbours" });
+    assert.equal((p.view as any).sharing.title(boards[0]), "ds-Harbours", "the page's tab follows the chat's name");
+    await p.send({ type: "rename", id: p.last().tab, title: "a name much longer than any tab should be" });
+    assert.equal((p.view as any).sharing.title(boards[0]), "ds-a name much longer than any t…");
+    (p.view as any).sharedNow(true);
     const asking = ask(c, "change the dashboard");
     writeFileSync(boards[1], "<p>carla's</p>"); utimesSync(boards[1], new Date(), new Date(Date.now() + 1000));
     await asking;
@@ -1202,6 +1234,10 @@ test("two people write in one chat: one at a time, each named, each agent told w
     await eventually(() => c.last().asked?.entries[1]?.text === "half of it");
     await c.send({ type: "send", text: "me too" });
     assert.deepEqual([who(c).length, c.last().waiting.map((w: any) => w.text), c.last().held], [4, ["me too"], false]);
+    p.view.follow();
+    await eventually(() => p.last().theirWaiting.length === 1);
+    assert.deepEqual(p.last().theirWaiting.map((w: any) => [w.by, w.text, w.at > 0]), [["carla", "me too", true]], "ann sees what carla will ask");
+    assert.doesNotMatch(readdirSync(turns).map((f) => readFileSync(join(turns, f), "utf8")).join(), /me too/, "sealed");
     c.view.follow();
     assert.equal(c.last().waiting.length, 1, "not while ann is asking");
     say(9, '{"t":"by","by":"ann"}\n{"t":"prompt","content":[{"type":"text","text":"slow one"}]}\n{"t":"stop","reason":"end_turn"}\n');
@@ -1209,6 +1245,9 @@ test("two people write in one chat: one at a time, each named, each agent told w
     say(10, '{"t":"by","by":"simon"}\n{"t":"prompt","content":[{"type":"text","text":"let me in"}]}\n{"t":"stop","reason":"end_turn"}\n');
     c.view.follow();
     await eventually(() => who(c).some(([, x]: string[]) => x === "me too") && !c.last().busy);
+    p.view.follow();
+    await eventually(() => p.last().theirWaiting.length === 0);
+    assert.deepEqual([p.last().theirWaiting, readdirSync(turns).filter((f) => /waiting/.test(f))], [[], []]);
     await ask(c, "last of carla");
     assert.deepEqual(who(c).slice(4), [["ann", "slow one"], ["", "me too"], ["", "last of carla"]]);
 

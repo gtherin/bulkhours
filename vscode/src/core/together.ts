@@ -3,6 +3,7 @@
 // assistant of who asked: their account, folder, permissions and budget.
 //   <share>/turns/<n>.jsonl   {"t":"by","by":"carla"}, then the turn's lines
 //   <share>/turns/<n>.html, <n>.py   the chat's dashboard, if that turn changed it
+//   <share>/turns/waiting-<uid>-<window>.json   what someone will ask next
 // All sealed with the share's key (sharing.ts). Creating the file IS taking the
 // turn: it succeeds for one person only. The folder is sticky, so nobody
 // changes another's turn, and a turn counts only if the account that wrote it
@@ -10,6 +11,7 @@
 // Each person's own record holds everybody's turns, marked {"t":"turn"}: the
 // owner's record, shared with the rest, brings latecomers up to date.
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { promptImages, promptText, turnLines, type Conversation, type Line } from "./conversationStore.ts";
 import { accounts, DASHBOARD, givePageIn, openIn, pageIn, putIn, takeFrom, turnsDir, withoutKeys, type Me, type Share } from "./sharing.ts";
@@ -50,6 +52,34 @@ export function turnsOf(s: Share, etc = "/etc"): Turn[] {
 }
 
 export const askingNow = (s: Share, etc?: string): Turn | undefined => turnsOf(s, etc).find((t) => !t.ended);
+
+// What each person will ask once it is their turn, told to the others: one file
+// per window, touched while it is open.
+export type Waiting = { by: string; text: string; at: number; images: number };
+const WAITING = /^waiting-(\d+)-[0-9a-f]+\.json$/, WINDOW = randomUUID().slice(0, 8), LEFT_MS = 30_000;
+const myWaiting = (s: Share, me: Me): string => join(turnsDir(s), `waiting-${me.uid}-${createHash("sha256").update(WINDOW + me.username).digest("hex").slice(0, 8)}.json`);
+
+export function sayWaiting(s: Share, me: Me, list: Omit<Waiting, "by">[]): void {
+  const file = myWaiting(s, me);
+  if (list.length) putIn(s, file, withoutKeys(JSON.stringify({ by: me.username, list: list.map(({ text, at, images }) => ({ text, at, images })) })));
+  else if (existsSync(file)) unlinkSync(file);
+}
+
+export function waitingIn(s: Share, me: Me, etc = "/etc"): Waiting[] {
+  const known = accounts(etc);
+  let files: string[] = [];
+  try { files = readdirSync(turnsDir(s)).filter((f) => WAITING.test(f)).map((f) => join(turnsDir(s), f)); } catch { /* no longer shared */ }
+  return files.filter((f) => f !== myWaiting(s, me)).flatMap((file): Waiting[] => {
+    try {
+      const st = lstatSync(file);
+      if (Date.now() - st.mtimeMs > LEFT_MS) { if (st.uid === me.uid) unlinkSync(file); return []; }
+      if (!st.isFile() || st.size > MAX_BYTES) return [];
+      const { by, list } = JSON.parse(openIn(s, file)!.toString("utf8")) as { by: string; list: Waiting[] };
+      if (!known.some((a) => a.name === by && a.uid === st.uid) || !(by === s.owner || mayWrite({ ...s, mine: false }, by))) return [];
+      return list.map((w) => ({ by, text: String(w.text), at: Number(w.at) || 0, images: Number(w.images) || 0 }));
+    } catch { return []; }
+  }).sort((a, b) => a.at - b.at);
+}
 
 // The turns after `after`, as lines of a record: those the owner's record
 // holds, then those it has not taken in yet. `running` adds the one under way.
@@ -157,8 +187,13 @@ export function takePage(s: Share, dir: string, etc?: string): string {
   const recipe = p.file.replace(/html$/, "py"), st = p.file === pageIn(s) ? undefined : lstatSync(recipe, { throwIfNoEntry: false });
   if (had) renameSync(page, join(dir, "dashboard.previous.html"));
   if (st?.isFile() && st.uid === lstatSync(p.file).uid) {
-    if (existsSync(join(dir, "build.py"))) renameSync(join(dir, "build.py"), join(dir, "build.previous.py"));
-    takeFrom(s, recipe, join(dir, "build.py"));
+    // The owner's stays: theirs would run with the owner's access, so it is
+    // laid beside it, to be read.
+    if (s.mine) takeFrom(s, recipe, join(dir, PROPOSED));
+    else {
+      if (existsSync(join(dir, "build.py"))) renameSync(join(dir, "build.py"), join(dir, "build.previous.py"));
+      takeFrom(s, recipe, join(dir, "build.py"));
+    }
   }
   takeFrom(s, p.file, page);
   return p.by;
@@ -170,5 +205,7 @@ export function unheard(t: Transcript, me: string): Transcript {
   const next = t.findIndex((e, i) => i > mine && e.kind === "user");
   return next < 0 ? [] : t.slice(next);
 }
+
+export const PROPOSED = "build.proposed.txt";   // a colleague's build.py, under a name nothing runs
 
 export const sameShare = (a: string, b: string): boolean => dirname(a) === dirname(b);   // its file follows its name
