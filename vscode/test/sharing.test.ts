@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { EVERYONE, groupsOf, reach, refresh, share, sharesIn, unshare, withoutKeys } from "../src/core/sharing.ts";
+import { EVERYONE, groupsOf, loginOf, reach, refresh, share, sharesIn, unshare, withoutKeys } from "../src/core/sharing.ts";
 
 const { uid, gid } = userInfo();
 const me = { username: "ann", uid }, ben = { username: "ben", uid: uid + 1 }, cat = { username: "cat", uid: uid + 2 };
@@ -94,6 +94,7 @@ test("on a hub, a team's people are Forgejo's, under their account here, signed 
   writeFileSync(join(h.home, "maqi/members"), "# rendered\nAnn research\nCharles-Albert owners,research\nyadh.hafsi research\nmaqi-op research\n");
   writeFileSync(join(h.home, "maqi/uids"), "charles-albert cal 20009\nyadh-hafsi yadh-hafsi 20050\n");
   assert.deepEqual(h.groups()[0].people, ["cal", "yadh-hafsi"]);
+  assert.deepEqual(["cal", "yadh-hafsi", "zoe"].map((a) => loginOf(a, h.home)), ["Charles-Albert", "yadh.hafsi", "zoe"]);
 });
 
 test("people are reached by the fewest folders, the smallest that holds them", () => {

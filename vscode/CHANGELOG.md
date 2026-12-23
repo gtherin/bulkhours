@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 — 2026-12-23
+
+- Who a chat is shared with shows beside your picture: their picture, with a pen if they may write, an eye if they only read. Click one to change or stop.
+- In a chat a colleague shared, the pictures are theirs and everyone else's in it. What is shared with you shows as a picture and a name, and leaves the row once open.
+
 ## 1.0.0 — 2026-12-23
 
 - A shared chat can be written in too: when you share, tick who may write. One person asks at a time, each with

@@ -18,7 +18,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Dashboards, dashboardsIn, freePort, ownPage, pageOf, type Dashboard } from "../core/dashboards.ts";
-import { EVERYONE, groupsOf, refresh, share, sharesIn, reach, unshare, withoutKeys, type Group, type Item, type Me, type Share } from "../core/sharing.ts";
+import { EVERYONE, groupsOf, loginOf, refresh, share, sharesIn, reach, unshare, withoutKeys, type Group, type Item, type Me, type Share } from "../core/sharing.ts";
 import { addNotice, plain } from "../core/transcript.ts";
 import { askingNow, mayWrite, sameShare, since, takeIn, turnsOf } from "../core/together.ts";
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
@@ -433,9 +433,20 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   // Who the shown chat is shared with, said on its button all along: what is
   // written later goes to them too.
-  private chatSharedWith(tab: Tab): string {
-    const file = tab.conversation && realPlace(tab.conversation.file);
-    return file ? this.sharedNow().shares.filter((s) => s.mine && s.source === file).map((s) => this.namesOf(s.people, s.group, s.writers)).join(", ") : "";
+  private chatSharedWith(tab: Tab): { name: string; label: string; writes: boolean; avatar: string }[] {
+    const file = tab.conversation && realPlace(tab.conversation.file), theirs = this.theirsIn(tab);
+    const others = (s: Share) => [...new Set([...s.people, ...s.writers])].filter((who) => who !== this.me.username).map((who) => {
+      const writes = s.writers.includes(who), name = this.namesOf([who], s.group);
+      return { name: who === EVERYONE ? s.group : who, label: t(this.lang, writes ? "canWrite" : "canRead", { who: name }), writes, avatar: who === EVERYONE ? "" : this.pictureOf(who) };
+    });
+    if (theirs) return [{ name: theirs.owner, label: t(this.lang, "isOwner", { who: theirs.owner }), writes: true, avatar: this.pictureOf(theirs.owner) }, ...others(theirs)];
+    return (file ? this.sharedNow().shares.filter((s) => s.mine && s.source === file) : []).flatMap(others);
+  }
+
+  // The colleague's shared chat this tab shows, to read or to write in.
+  private theirsIn(tab: Tab): Share | undefined {
+    const file = tab.reading?.file || tab.shared;
+    return file ? this.sharedNow().shares.find((s) => !s.mine && sameShare(s.file, file)) : undefined;
   }
 
   private namesOf(people: string[], group: string, writers: string[] = []): string {
@@ -620,13 +631,27 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   // fails the panel: no picture, no avatar.
   private avatar: string | undefined;
   private async loadAvatar(): Promise<void> {
-    if (this.avatar || !this.school.avatar) return;
+    if (this.avatar) return;
+    this.avatar = await this.fetchPicture(userInfo().username);
+    if (this.avatar) await this.render();
+  }
+
+  private async fetchPicture(who: string): Promise<string | undefined> {
+    if (!this.school.avatar) return undefined;
     try {
-      const r = await fetch(this.school.avatar.replace(/\$\{user\}/g, encodeURIComponent(userInfo().username)));
-      if (r.status !== 200) return;
-      this.avatar = avatarData(r.headers.get("content-type") ?? "", Buffer.from(await r.arrayBuffer()));
-      await this.render();
-    } catch { /* offline: no avatar */ }
+      const r = await fetch(this.school.avatar.replace(/\$\{user\}/g, encodeURIComponent(loginOf(who, this.etc))));
+      return r.status === 200 ? avatarData(r.headers.get("content-type") ?? "", Buffer.from(await r.arrayBuffer())) : undefined;
+    } catch { return undefined; }   // offline: no avatar
+  }
+
+  // A colleague's picture, asked once per window; "" until it is there: the panel draws initials.
+  private readonly pictures = new Map<string, string>();
+  private pictureOf(who: string): string {
+    const known = this.pictures.get(who);
+    if (known !== undefined) return known;
+    this.pictures.set(who, "");
+    void this.fetchPicture(who).then((p) => { if (p) { this.pictures.set(who, p); void this.render(); } });
+    return "";
   }
 
   // The budget meter, read from the key server. Never fails the panel.
@@ -891,8 +916,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       recent: tab.empty ? this.recent() : [],
       canShareChat: this.sharedNow().groups.length > 0 && Boolean(tab.conversation) && !tab.shared, canSharePage: this.sharedNow().groups.length > 0 && this.pagesOf(tab).length > 0,
       sharedWith: this.chatSharedWith(tab), reading: tab.reading ? { owner: tab.reading.owner, ended: tab.reading.ended, mayWrite: tab.reading.mayWrite, several: tab.reading.several } : null,
-      me: this.me.username, asked: tab.asked ?? null, joined: tab.shared && this.together(tab)?.owner || "",
-      shared: this.sharedNow().shares.filter((s) => !s.mine).map(({ kind, name, owner, file }) => ({ kind, name, owner, file })),
+      me: this.me.username, asked: tab.asked ?? null, theirs: Boolean(this.theirsIn(tab)),
+      shared: this.sharedNow().shares.filter((s) => !s.mine && s !== this.theirsIn(tab)).map(({ kind, name, owner, file }) => ({ kind, name, owner, file, avatar: this.pictureOf(owner) })),
       renders: this.rendersOf(tab).map(({ name, file, url }) => ({ name, file, ...(url ? { url } : {}) })),
       pending: Boolean(tab.pending) && !tab.busy,
     });
@@ -951,7 +976,7 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
   "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "linksTitle", "recentTitle", "questionsCount", "pasteCode", "rendersTitle", "runPending", "pendingHint",
-  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "sharePage", "sharePageHint", "shareChat", "sharedTitle", "shareWith", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedIn", "joinedInHint", "isAsking", "waitTurn",
+  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "sharePage", "sharePageHint", "shareChat", "sharedTitle", "shareWith", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn",
   "permissions", "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 
