@@ -14,6 +14,7 @@
   "setting.stateDirectory": "Dossier de vos conversations, sessions et fichiers des agents (absolu ou sous ~). Vide : ~/.local/state/<nom de cette extension>, le dossier d'état XDG. Pris en compte après un rechargement de la fenêtre.",
   "capability.untrusted": "L'assistant lance un agent qui lit, modifie et exécute les fichiers de ce dossier : il fonctionne dans un dossier auquel vous faites confiance.",
   "command.dashboard": "Ouvrir un tableau de bord",
+  "command.workingFolder": "Choisir le dossier de travail de l'assistant",
   "command.askAbout": "Demander à l'assistant",
   "command.links": "Liens de la plateforme",
   "render.name": "Page rendue (HTML)",

@@ -5,7 +5,10 @@ import * as vscode from "vscode";
 import type { RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession } from "../core/acpSession.ts";
 import { agentHome, launchFor, type AgentSpec } from "../core/agents.ts";
+import { decide, defaults, type Action, type Grant, type Permissions, type Verdict } from "../core/workingFolder.ts";
 import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
@@ -14,7 +17,7 @@ import type { KeySource } from "./credentials.ts";
 import { readTextFile, writeTextFile } from "./editorHost.ts";
 
 export type Pasted = { mimeType: string; data: string };
-export type Ask = { id: number; title: string; options: { id: string; name: string; kind: string }[] };
+export type Ask = { id: number; title: string; why: string; options: { id: string; name: string; kind: string }[] };
 
 // What a tab takes from the panel that holds it: the student's choices and
 // credentials are the panel's, shared by every tab.
@@ -29,12 +32,16 @@ export interface TabHost {
   // The variant's title (BulkHours IPSA, MaQI), for the agent's persona.
   readonly brand: string;
   readonly idleMs: number;
+  // The working folder chosen for this window (core/workingFolder.ts).
+  workingFolder(): string | undefined;
   // The agent and model a tab asks for, or the panel's choice for a tab
   // that has asked for none yet.
   agent(key: Key | undefined, wanted?: string): AgentSpec;
   model(key: Key | undefined, wanted?: string): string;
   vision(key: Key): string[];
   spent(): number | null;
+  // Asked before a running computation is stopped with its agent.
+  mayStop(): Promise<boolean>;
   askId(): number;
   // Something the panel shows changed in this tab.
   changed(tab: Tab): void;
@@ -47,6 +54,9 @@ export interface TabHost {
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 // How much of an earlier conversation a new agent is handed.
 const PRIME_CHARS = 12_000;
+
+// The panel's own "Always allow", added to the agent's choices.
+const ALWAYS = "gateka-always";
 
 let tabs = 0;
 
@@ -76,6 +86,16 @@ export class Tab {
   // This conversation's agent and model, fixed when its agent starts or its
   // record is reopened: choosing in the menu changes the shown tab only.
   choice: { agent: string; model?: string } | undefined;
+  // The folder this conversation works in, fixed at its first question: an
+  // agent session cannot move, and the record belongs to its folder.
+  private ownFolder: string | undefined;
+  // What each tool call of the session does: a permission request names only
+  // the call's id (dsh, measured 2026-12-23).
+  private readonly calls = new Map<string, Action>();
+  // What the person allows in this conversation, until it is closed.
+  permissions: Permissions = defaults();
+  // The platform's own agent: its word on a command's sandbox is taken.
+  private trusted = false;
   private session: AgentSession | undefined;
   private launchKey = "";
   // Stop pressed while the agent was still starting: honoured once it is up.
@@ -86,7 +106,7 @@ export class Tab {
   // A conversation whose agent was paused: resumed at the next message if the
   // same agent and model are still chosen.
   private paused: { sessionId: string; launchKey: string } | undefined;
-  private readonly asks = new Map<number, { ask: Ask; resolve: (o: RequestPermissionOutcome) => void }>();
+  private readonly asks = new Map<number, { ask: Ask; grant?: Grant; allow?: string; resolve: (o: RequestPermissionOutcome) => void }>();
   private activityTimer: ReturnType<typeof setInterval> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly host: TabHost;
@@ -96,7 +116,12 @@ export class Tab {
   // Nothing said in it yet: a new chat may reuse it.
   get empty(): boolean { return !this.transcript.length && !this.conversation; }
 
+  // A computation the agent left running: it dies with the agent.
+  get computing(): boolean { return this.session?.working ?? false; }
+
   get asking(): Ask[] { return [...this.asks.values()].map((a) => a.ask); }
+
+  get folder(): string | undefined { return this.ownFolder ?? this.host.workingFolder(); }
 
   // Becomes the conversation the record holds: its messages, and its agent
   // session resumed at the next message (or handed over).
@@ -106,6 +131,8 @@ export class Tab {
     this.conversation = o.conversation;
     this.paused = { sessionId: o.header.session, launchKey: `${o.header.agent}|${o.header.model}` };
     this.prime = o.transcript.length > 0;
+    this.ownFolder = o.header.cwd || undefined;
+    this.permissions = defaults();
     this.title = o.title;
     this.name = o.name || this.host.store.name(o.conversation.file);
     const last = o.transcript[o.transcript.length - 1];
@@ -128,6 +155,8 @@ export class Tab {
     this.transcript = [];
     this.usage = null;
     this.choice = undefined;
+    this.ownFolder = undefined;
+    this.permissions = defaults();
   }
 
   rename(title: string): void {
@@ -141,7 +170,7 @@ export class Tab {
   status(key: Key | undefined): Status | undefined {
     if (!this.name || !this.conversation) return undefined;
     const a = this.activity;
-    return { name: this.name, title: this.title, cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+    return { name: this.name, title: this.title, cwd: this.folder ?? "",
       agent: this.choice?.agent ?? "", model: this.choice?.model ?? this.model(key),
       state: this.asks.size ? "waiting" : this.busy ? "working" : "idle",
       since: a?.since ?? null, last: a?.last ?? null, tool: a?.tool ?? "",
@@ -240,15 +269,20 @@ export class Tab {
   }
 
   // An error the turn did not catch: said in the conversation.
-  failed(message: string): void {
+  // `aside`: it is not the turn that failed, which goes on.
+  failed(message: string, aside = false): void {
     this.transcript = addNotice(this.transcript, t(this.host.lang, "error", { message }));
-    this.busy = false;
+    if (!aside) this.busy = false;
   }
 
   answer(id: number, optionId: string | null): boolean {
     const a = this.asks.get(id);
     if (!a) return false;
     this.asks.delete(id);
+    if (optionId === ALWAYS && a.grant && a.allow) {
+      this.permissions.grants.push(a.grant);
+      optionId = a.allow;
+    }
     a.resolve(optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" });
     return true;
   }
@@ -260,9 +294,13 @@ export class Tab {
     if (this.told === session || session.resumed || !this.name) return "";
     this.told = session;
     const dir = this.host.store.sessionDir(this.name);
-    return `[session "${this.name}"] Run directory, outside the project: ${dir}. `
+    return `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
+      + `The person can tighten this at any time: a refusal is their choice, never work around it. `
+      + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
+      + `A dashboard the person wants goes in ${this.folder}/dashboards/<name>.py (Streamlit or marimo): the panel lists it and starts it, so do not serve it yourself.\n`
+      + `[session "${this.name}"] Run directory, outside the project: ${dir}. `
       + `What serves this session only goes there, never in the project: code that only displays or renders results in ${dir}/tools/, `
-      + `pages to show the person in ${dir}/renders/ - an .html file, or for a page you SERVE (a dashboard, a monitor) a file <name>.url `
+      + `pages to show the person in ${dir}/renders/ - an .html file, or for a page you SERVE (a monitor) a file <name>.url `
       + `holding its address, e.g. http://localhost:8501/ (the panel links each one). Product code stays in the project.`;
   }
 
@@ -277,6 +315,7 @@ export class Tab {
   // the next message.
   private pause(): void {
     if (this.busy || !this.session) return;
+    if (this.session.working) return this.armIdle();
     this.paused = { sessionId: this.session.sessionId, launchKey: this.launchKey };
     this.endSession();
     this.transcript = addNotice(this.transcript, t(this.host.lang, "agentPaused"));
@@ -301,9 +340,17 @@ export class Tab {
     const launchKey = `${spec.id}|${model}`;
     this.choice = { agent: spec.id, model };
     if (this.session && !renewed && launchKey === this.launchKey) return this.session;
+    if (this.session?.working && !(await this.host.mayStop())) {
+      // Kept: the agent, its model and its key stay as they were.
+      const [agent, was] = this.launchKey.split("|");
+      this.choice = { agent, model: was };
+      return this.session;
+    }
     this.letGo(renewed);
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    this.trusted = spec === key.agent;
+    const folder = this.folder;
     if (!folder) throw new Said("openFolder");
+    this.ownFolder = folder;
     const launch = launchFor(spec, {
       baseUrl: key.baseUrl, apiKey: key.apiKey, model, extensionPath: this.host.ctx.extensionPath,
       state: this.host.stateDir,
@@ -314,6 +361,8 @@ export class Tab {
     if ([...launch.args, ...Object.values(launch.env)].some((v) => v.includes(home))) mkdirSync(home, { recursive: true, mode: 0o700 });
     launch.env.GATEKA_STATE_HOME = this.host.stateDir;
     launch.env.GATEKA_AGENT_HOME = home;
+    // dsh asks before every write: the working folder's rules answer (ask).
+    launch.env.DSH_PERMISSION_MODE = "read-only";
     launch.env.BULKHOURS_MODEL = model;
     launch.env.BULKHOURS_BRAND = this.host.brand;
     // The session's own place for what it produces (tools, runs, notes).
@@ -333,7 +382,7 @@ export class Tab {
     this.host.changed(this);
     try {
       this.session = await AgentSession.start(launch, folder, {
-        readTextFile, writeTextFile,
+        readTextFile, writeTextFile: (path, content) => this.write(path, content),
         askPermission: (req) => this.ask(req),
         onUpdate: (u) => this.onUpdate(u),
         log: (line) => this.host.log.append(line),
@@ -368,28 +417,86 @@ export class Tab {
     }
     if (u.sessionUpdate === "usage_update") this.usage = { used: u.used, size: u.size };
     if (u.sessionUpdate === "available_commands_update") this.commands = u.availableCommands.map((c) => c.name);
+    this.noteCall(u);
     this.conversation?.update(u);
     this.transcript = applyUpdate(this.transcript, u);
     this.host.changed(this);
   }
 
-  private ask(req: RequestPermissionRequest): Promise<RequestPermissionOutcome> {
+  private noteCall(u: SessionUpdate): void {
+    if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return;
+    this.calls.set(u.toolCallId, merged(this.calls.get(u.toolCallId), u));
+  }
+
+  // The request can overtake the update that describes its call.
+  private async callOf(req: RequestPermissionRequest): Promise<Action> {
+    const id = req.toolCall.toolCallId;
+    for (let i = 0; i < 20 && !req.toolCall.title && !this.calls.has(id); i++) await new Promise((r) => setTimeout(r, 25));
+    return merged(this.calls.get(id), req.toolCall);
+  }
+
+  private judge(action: Action): Verdict {
+    const a = this.trusted ? action : { ...action, rawInput: { ...(action.rawInput as object | undefined), sandbox_permissions: undefined } };
+    return decide(a, this.folder ?? homedir(), homedir(), this.permissions);
+  }
+
+  // An agent that writes through the editor may not have asked first: what
+  // the rules refuse is refused here too.
+  private async write(path: string, content: string): Promise<void> {
+    const verdict = this.judge({ kind: "edit", rawInput: { file_path: path } });
+    if (verdict.decision === "reject") {
+      this.refused(verdict);
+      throw new Error(`refused by the person's rules: ${path}`);
+    }
+    await writeTextFile(path, content);
+  }
+
+  private refused(v: Verdict): void {
+    this.transcript = addNotice(this.transcript, t(this.host.lang, v.why === "protected" ? "editRefused" : "choiceRefused", { path: v.target }));
+    this.host.changed(this);
+  }
+
+  // The working folder's rules answer first; the person is asked the rest.
+  private async ask(req: RequestPermissionRequest): Promise<RequestPermissionOutcome> {
+    const session = this.session;
+    const action = await this.callOf(req);
+    if (this.session !== session) return { outcome: "cancelled" };
+    const verdict = this.judge(action);
+    if (verdict.decision === "ask") return this.askPerson(req, action, verdict);
+    if (verdict.decision === "reject") this.refused(verdict);
+    const option = req.options.find((o) => o.kind === (verdict.decision === "allow" ? "allow_once" : "reject_once"));
+    return option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" };
+  }
+
+  private askPerson(req: RequestPermissionRequest, action: Action, verdict: Verdict): Promise<RequestPermissionOutcome> {
     const id = this.host.askId();
-    const ask: Ask = { id, title: req.toolCall.title ?? t(this.host.lang, "agentWantsToAct"),
+    const ask: Ask = { id, title: [action.title, verdict.target].filter(Boolean).join(" · ") || t(this.host.lang, "agentWantsToAct"),
+      why: t(this.host.lang, `why_${verdict.why}` as MessageKey),
       options: req.options.map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })) };
+    // An agent that offers its own "always" keeps it.
+    const allow = req.options.find((o) => o.kind === "allow_once")?.optionId;
+    const grant = req.options.some((o) => o.kind === "allow_always") ? undefined : verdict.grant;
+    if (allow && grant) ask.options.splice(1, 0, { id: ALWAYS, kind: "allow_always",
+      name: t(this.host.lang, `always_${grant.kind}` as MessageKey, { name: grant.kind === "folder" ? basename(grant.of) : "" }) });
     return new Promise((resolve) => {
-      this.asks.set(id, { ask, resolve });
+      this.asks.set(id, { ask, grant, allow, resolve });
       this.host.changed(this);
     });
   }
 
   private endSession(): void {
     this.commands = [];
+    this.calls.clear();
     for (const a of this.asks.values()) a.resolve({ outcome: "cancelled" });
     this.asks.clear();
     this.session?.dispose();
     this.session = undefined;
   }
+}
+
+function merged(before: Action | undefined, u: { title?: string | null; kind?: string | null; rawInput?: unknown; locations?: { path: string }[] | null }): Action {
+  return { title: u.title ?? before?.title, kind: u.kind ?? before?.kind, rawInput: u.rawInput ?? before?.rawInput,
+    locations: u.locations?.map((l) => l.path) ?? before?.locations };
 }
 
 function activeFileContext(): { uri: string; name: string }[] {

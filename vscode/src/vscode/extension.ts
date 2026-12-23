@@ -71,6 +71,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // A marimo notebook's page, in Reopen Editor With (owner, 2026-11-12).
     vscode.window.registerCustomEditorProvider(id("render"), new RenderEditor(school.prefix, lang),
       { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.commands.registerCommand(id("workingFolder"), (uri?: vscode.Uri) => chat.pickFolder(uri)),
     vscode.commands.registerCommand(id("askAbout"), (uri?: vscode.Uri) => askAbout(chat, id("chat.focus"), uri)),
   );
   // Once a day at most, a quiet look for a newer build in the download area.

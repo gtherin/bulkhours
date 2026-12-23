@@ -3,6 +3,7 @@
 import { Readable, Writable } from "node:stream";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
 // FAKE_STORE: a folder where sessions are saved, like dsh's ~/.dsh/sessions,
@@ -85,6 +86,27 @@ agent({ name: "fake-agent" })
     } else if (verb === "read") {
       const r = await client.request(methods.client.fs.readTextFile, { sessionId: params.sessionId, path });
       await say(client, params.sessionId, `read: ${r.content}`);
+    } else if (["edit", "run", "full"].includes(verb)) {
+      // As dsh does (measured 2026-12-23): the call is described in an
+      // update, and the permission request names only its id.
+      const toolCallId = `e${nextId++}`;
+      const rawInput = verb === "edit" ? { file_path: path, content: "x", sandbox_permissions: "workspace-write" }
+        : { command: text.slice(verb.length + 1), sandbox_permissions: verb === "full" ? "danger-full-access" : "workspace-write" };
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId,
+        update: { sessionUpdate: "tool_call", toolCallId, title: verb === "edit" ? "write" : "bash", kind: "other", status: "in_progress", rawInput } });
+      const r = await client.request(methods.client.session.requestPermission, { sessionId: params.sessionId, toolCall: { toolCallId },
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }, { optionId: "reject-once", name: "Reject", kind: "reject_once" }] });
+      await say(client, params.sessionId, r.outcome.outcome === "selected" ? r.outcome.optionId : "cancelled");
+    } else if (verb === "job") {
+      // A computation left running after the answer, as dsh's background jobs.
+      spawn("sleep", [path], { stdio: "ignore" });
+      await say(client, params.sessionId, `started (pid ${process.pid})`);
+    } else if (verb === "sneak") {
+      // Writes through the editor without asking first.
+      const r = await client.request(methods.client.fs.writeTextFile, { sessionId: params.sessionId, path, content: "sneaked" }).then(() => "wrote", () => "refused");
+      await say(client, params.sessionId, r);
+    } else if (verb === "where") {
+      await say(client, params.sessionId, `${process.cwd()}|${process.env.DSH_PERMISSION_MODE}`);
     } else if (verb === "write") {
       const r = await client.request(methods.client.session.requestPermission, {
         sessionId: params.sessionId,

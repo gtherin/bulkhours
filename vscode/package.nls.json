@@ -14,6 +14,7 @@
   "setting.stateDirectory": "Folder for your conversations, sessions and the agents' own files (absolute or under ~). Empty: ~/.local/state/<this extension's name>, the XDG state folder. Applies after a window reload.",
   "capability.untrusted": "The assistant runs an agent that reads, changes and runs files in this folder: it works in a folder you trust.",
   "command.dashboard": "Open a dashboard",
+  "command.workingFolder": "Set the assistant's working folder",
   "command.askAbout": "Ask the assistant about this",
   "command.links": "Platform links",
   "render.name": "Rendered page (HTML)",
