@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.50 — 2026-12-23
+
+- A working folder per conversation: the assistant edits freely inside it and asks for anything else. A button above the chat, or a right click on a folder, changes it.
+- Permissions, per conversation: edit freely, ask first or read only; ask or refuse outside the folder; what you always allowed is listed and can be taken back. Keys, .git, data files, AGENTS.md and CLAUDE.md are always refused.
+- The folder's dashboards (Streamlit, marimo) are buttons: start, open, stop. Each is served behind a secret, so other accounts of the machine cannot open it.
+- A computation the assistant left running keeps it alive: no pause, and a question before anything stops it.
+- MaQI: fast and reasoning are marked as reading images.
+
 ## 0.1.49 — 2026-12-16
 
 - The budget meter shows what the proxy enforces: the spend and the cap of your membership in the course the key spends in (the key server now names it).

@@ -48,6 +48,31 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
   background: var(--vscode-sideBar-background, var(--vscode-editor-background)); cursor: pointer; display: grid; place-items: center; }
 #tabs .me img { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: block; }
 #tabs .me:hover img { border-color: var(--accent); }
+#folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: .88em; flex: none; }
+#folder button { font: inherit; cursor: pointer; color: var(--vscode-foreground); background: none; border: 0; padding: 1px 9px; }
+#folder > button, #folder .dash { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; overflow: hidden; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 999px; }
+#folder > button.none { border-style: dashed; color: var(--muted); }
+#folder > button:hover, #folder .dash:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#folder .dash { gap: 0; }
+#folder .dash i { font-style: normal; font-size: .8em; color: var(--muted); }
+#folder .dash.running i { color: var(--accent); }
+#folder .dash .x { padding: 1px 8px 1px 0; color: var(--muted); }
+#folder .dash .x:hover { color: var(--vscode-foreground); }
+#folder svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.2; }
+#permissions { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: .9em; flex: none; max-height: 55vh; overflow: auto; }
+#permissions fieldset { border: 0; margin: 0 0 8px; padding: 0; }
+#permissions legend { padding: 0 0 2px; font-weight: 600; }
+#permissions label, #permissions .grant { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+#permissions label { cursor: pointer; }
+#permissions input { accent-color: var(--accent); margin: 0; }
+#permissions .grant span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#permissions .grant:not([title]), #permissions p { color: var(--muted); }
+#permissions p { margin: 0; }
+#permissions button { font: inherit; cursor: pointer; color: var(--muted); background: none; border: 0; padding: 1px 6px; }
+#permissions #permadd { padding-left: 0; }
+#permissions button:hover { color: var(--vscode-foreground); }
+.ask .why { color: var(--muted); font-size: .9em; }
 #renders { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line);
   font-size: .88em; flex: none; }
 #renders .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .85em; margin-right: 2px; }

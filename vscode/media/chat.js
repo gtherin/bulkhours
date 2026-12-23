@@ -222,8 +222,59 @@
     pagesRow.querySelectorAll("button").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openRender", file: list[Number(b.dataset.i)].file }));
   }
 
+  // The conversation's working folder (a click changes it) and its
+  // dashboards: a click starts one and opens it, x stops it.
+  const folderRow = $("folder");
+  function folder(s) {
+    folderRow.hidden = !(s.signedIn && s.folder);
+    if (folderRow.hidden) return;
+    const list = s.dashboards || [];
+    folderRow.innerHTML = `<button type="button" id="wd" class="${s.folder.name ? "" : "none"}" title="${esc(`${W.folderTitle}\n${s.folder.path}`)}">`
+      + `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4l1.5 1.5h7.5v8.5h-13z"/></svg><span>${esc(s.folder.name || W.folderChoose)}</span></button>`
+      + (s.folder.name && s.permissions ? `<button type="button" id="perm">${esc(permLabel(s.permissions))}</button>` : "")
+      + list.map((d, i) => `<span class="dash ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""}`
+        + ` title="${esc(`${d.state === "running" ? W.dashboardOpen : W.dashboardStart}\n${d.file}`)}">`
+        + `<i aria-hidden="true">${d.state === "running" ? "●" : d.state === "starting" ? "…" : "▶"}</i> ${esc(d.name)}</button>`
+        + (d.state === "stopped" ? "" : `<button type="button" class="x" data-stop="${i}" title="${esc(W.dashboardStop)}" aria-label="${esc(`${W.dashboardStop} ${d.name}`)}">×</button>`) + `</span>`).join("")
+      + (s.folder.name && !list.length ? `<button type="button" id="newdash" class="none">+ ${esc(W.dashboardNew)}</button>` : "");
+    $("wd").onclick = () => vscode.postMessage({ type: "folder" });
+    folderRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.i)].file }));
+    folderRow.querySelectorAll("[data-stop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.stop)].file, stop: true }));
+    if ($("newdash")) $("newdash").onclick = () => { input.value = W.dashboardAsk; grow(); input.focus(); };
+  }
+
+  // This conversation's permissions: a button, and its box under the row.
+  // Redrawn only when they change, so a choice keeps the keyboard's place.
+  const permBox = $("permissions");
+  let permOpen = false, permShown = "";
+  const radio = (name, now, choices) => choices.map(([v, label]) =>
+    `<label><input type="radio" name="${name}" value="${v}" ${v === now ? "checked" : ""}> ${esc(label)}</label>`).join("");
+  function permissions(s) {
+    const p = s.permissions, b = $("perm");
+    permBox.hidden = !(permOpen && b);
+    if (b) {
+      b.setAttribute("aria-expanded", String(permOpen));
+      b.onclick = () => { permOpen = !permOpen; permissions(s); };
+    }
+    const now = JSON.stringify(p);
+    if (permBox.hidden || now === permShown) return;
+    permShown = now;
+    permBox.innerHTML = `<fieldset><legend>${esc(W.permInside)}</legend>${radio("inside", p.inside, [["free", W.permFree], ["ask", W.permAsk], ["read", W.permRead]])}</fieldset>`
+      + `<fieldset><legend>${esc(W.permOutside)}</legend>${radio("outside", p.outside, [["ask", W.permAskOut], ["refuse", W.permRefuse]])}</fieldset>`
+      + `<fieldset><legend>${esc(W.permAlways)}</legend>`
+      + (p.grants.map((g, i) => `<div class="grant" title="${esc(g.of)}"><span>${esc(g.name)}</span><button type="button" data-drop="${i}" title="${esc(W.permDrop)}" aria-label="${esc(`${W.permDrop} ${g.name}`)}">×</button></div>`).join("")
+        || `<div class="grant">${esc(W.permNone)}</div>`)
+      + `<button type="button" id="permadd">+ ${esc(W.permAdd)}</button></fieldset><p>${esc(W.permFixed)}</p>`;
+    permBox.querySelectorAll("input").forEach((x) => x.onchange = () => vscode.postMessage({ type: "permissions", [x.name]: x.value }));
+    permBox.querySelectorAll("[data-drop]").forEach((x) => x.onclick = () => vscode.postMessage({ type: "permissions", drop: Number(x.dataset.drop) }));
+    $("permadd").onclick = () => vscode.postMessage({ type: "permissions", add: true });
+  }
+  const permLabel = (p) => W.permissions + (p.inside === "free" ? "" : `: ${p.inside === "ask" ? W.permAskOut : W.permRead}`) + (p.grants.length ? ` (${p.grants.length})` : "");
+
   function render(s) {
     tabs(s);
+    folder(s);
+    permissions(s);
     pages(s);
     if (!s.signedIn) {
       // Signed in by the machine (MaQI's key file): nothing to click here.
@@ -292,7 +343,7 @@
     for (const p of asks) {
       const box = document.createElement("div");
       box.className = "ask";
-      box.innerHTML = `<p>${esc(p.title)}</p>` + p.options.map((o) =>
+      box.innerHTML = `<p>${esc(p.title)}</p>${p.why ? `<p class="why">${esc(p.why)}</p>` : ""}` + p.options.map((o) =>
         `<button data-id="${esc(o.id)}" class="${o.kind.startsWith("allow") ? "allow" : "reject"}">${esc(o.name)}</button>`).join("");
       box.querySelectorAll("button").forEach((b) => b.onclick = () => {
         vscode.postMessage({ type: "permission", id: p.id, optionId: b.dataset.id });

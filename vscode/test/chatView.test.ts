@@ -5,7 +5,7 @@ import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const written = new Map<string, string>();
@@ -14,10 +14,15 @@ const settings: Record<string, unknown> = {};
 let editor: unknown = undefined;
 const executed: string[] = [];
 let confirmAnswer: "yes" | "no" = "yes";
+const warned: string[] = [];
+let offered: any[] = [];
+let pickFrom: (items: any[]) => any = () => undefined;
+let dialog: string | undefined;
 
 mock.module("vscode", {
   namedExports: {
     Uri: {
+      parse: (u: string) => ({ authority: new URL(u).host, toString: () => u }),
       file: (p: string) => ({ fsPath: p, scheme: "file", toString: () => `file://${p}` }),
       joinPath: (u: { fsPath: string }, ...p: string[]) => ({ fsPath: [u.fsPath, ...p].join("/") }),
     },
@@ -31,9 +36,12 @@ mock.module("vscode", {
     },
     window: {
       get activeTextEditor() { return editor; },
-      showWarningMessage: async (_m: string, _o: unknown, ...choices: string[]) => (confirmAnswer === "yes" ? choices[0] : undefined),
+      showQuickPick: async (items: any[]) => { offered = items; return pickFrom(items); },
+      showOpenDialog: async () => (dialog ? [{ fsPath: dialog }] : undefined),
+      showWarningMessage: async (m: string, _o: unknown, ...choices: string[]) => { warned.push(m); return confirmAnswer === "yes" ? choices[0] : undefined; },
     },
-    commands: { executeCommand: async (id: string) => { executed.push(id); } },
+    env: { asExternalUri: async (u: unknown) => u },
+    commands: { executeCommand: async (id: string, url?: string) => { executed.push(id); if (id === "simpleBrowser.show") links.push(url!); } },
   },
 });
 
@@ -731,4 +739,172 @@ test("a conversation prepared with its first request opens as its own tab, and S
   await p.send({ type: "runPending" });
   assert.deepEqual(texts(p.last()), ["hello alpha", "you said: hello alpha"], "nothing left to start");
   p.view.dispose();
+});
+
+const said = (p: any) => [...p.last().transcript].reverse().find((e: any) => e.kind === "agent")?.text;
+async function eventually(done: () => unknown): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(done(), "waited 5 s in vain");
+}
+
+test("an edit in the working folder runs at once; outside it the person is asked, with the reason", async () => {
+  const p = panel();
+  await p.send({ type: "send", text: `edit ${folder}/src/a.py` });
+  await eventually(() => said(p) === "allow-once");
+  assert.deepEqual(p.last().asks, []);
+
+  const outside = join(mkdtempSync(join(tmpdir(), "bh-out-")), "b.py");
+  const turn = p.send({ type: "send", text: `edit ${outside}` });
+  await eventually(() => p.last()?.asks.length);
+  const [ask] = p.last().asks;
+  assert.match(ask.title, /^write · .*b\.py$/);
+  assert.equal(ask.why, "Outside the working folder");
+  await p.send({ type: "permission", id: ask.id, optionId: "reject-once" });
+  await turn;
+  assert.match(said(p), /reject-once$/);
+});
+
+test("a protected file is refused without asking, and the conversation says so", async () => {
+  const p = panel();
+  await p.send({ type: "send", text: `edit ${folder}/AGENTS.md` });
+  await eventually(() => said(p) === "reject-once");
+  assert.ok(p.last().transcript.some((e: any) => e.kind === "notice" && /AGENTS\.md is protected/.test(e.text)));
+  assert.deepEqual(p.last().asks, []);
+});
+
+test("a command kept in the folder runs at once; one with full access is asked each time, without an always", async () => {
+  const p = panel();
+  await p.send({ type: "send", text: "run make all" });
+  await eventually(() => said(p) === "allow-once");
+  assert.deepEqual(p.last().asks, []);
+  await p.send({ type: "newChat" });
+  const turn = p.send({ type: "send", text: "full make install" });
+  await eventually(() => p.last()?.asks.length);
+  const [ask] = p.last().asks;
+  assert.equal(ask.title, "bash · make install");
+  assert.match(ask.why, /Full access/);
+  assert.deepEqual(ask.options.map((o: any) => o.name), ["Allow once", "Reject"]);
+  await p.send({ type: "permission", id: ask.id, optionId: "reject-once" });
+  await turn;
+});
+
+test("a folder always allowed is listed in the chat's permissions, taken back there, and unknown to other chats", async () => {
+  const p = panel();
+  const out = mkdtempSync(join(tmpdir(), "bh-always-"));
+  const asked = async (pick: number) => {
+    const turn = p.send({ type: "send", text: `edit ${out}/a.py` });
+    await eventually(() => p.last()?.asks.length);
+    const [ask] = p.last().asks;
+    await p.send({ type: "permission", id: ask.id, optionId: ask.options[pick].id });
+    await turn;
+  };
+  await asked(1);
+  assert.deepEqual(p.last().permissions.grants, [{ of: out, name: `${basename(out)}/` }]);
+  await p.send({ type: "send", text: `edit ${out}/b.py` });
+  assert.match(said(p), /allow-once$/);
+  await p.send({ type: "permissions", drop: 0 });
+  assert.deepEqual(p.last().permissions.grants, []);
+  await asked(2);
+  assert.match(said(p), /reject-once$/);
+  await p.send({ type: "permissions", inside: "read", outside: "everything" });
+  assert.deepEqual([p.last().permissions.inside, p.last().permissions.outside], ["read", "ask"], "an unknown choice changes nothing");
+  await p.send({ type: "send", text: `edit ${folder}/a.py` });
+  assert.ok(texts(p.last()).some((x: string) => /Refused by this chat's permissions: .*a\.py/.test(x)));
+  dialog = out;
+  await p.send({ type: "permissions", add: true });
+  assert.equal(p.last().permissions.grants[0].of, out);
+  await p.send({ type: "newChat" });
+  assert.deepEqual(p.last().permissions, { inside: "free", outside: "ask", grants: [] });
+});
+
+test("a protected file is refused to an agent that writes without asking", async () => {
+  const p = panel();
+  await p.send({ type: "send", text: `sneak ${folder}/CLAUDE.md` });
+  assert.match(said(p), /refused$/);
+  assert.equal(written.has(join(folder!, "CLAUDE.md")), false);
+  await p.send({ type: "send", text: `sneak ${folder}/sneak.py` });
+  assert.match(said(p), /wrote$/);
+});
+
+test("a computation left running keeps its agent: no pause, and nothing stops it without a yes", async () => {
+  const p = panel(true, "en", "IPSA", { store: mkdtempSync(join(tmpdir(), "bh-store-")), idleMs: 80 });
+  await p.send({ type: "send", text: "job 1.2" });
+  const pid = said(p).match(/pid \d+/)[0];
+  await quiet(300);
+  assert.ok(!texts(p.last()).some((x: string) => /paused to free memory/.test(x)));
+  warned.length = 0;
+  confirmAnswer = "no";
+  await p.send({ type: "compact" });
+  await p.send({ type: "model", model: p.last().models[1] });
+  await p.send({ type: "send", text: "job 0.1" });
+  confirmAnswer = "yes";
+  assert.equal(warned.length, 2, "asked before Compact and before another model");
+  assert.ok(warned.every((w) => /still running/.test(w)));
+  assert.ok(said(p).includes(pid), "the same agent goes on");
+  await eventually(() => texts(p.last()).some((x: string) => /paused to free memory/.test(x)));
+});
+
+test("a chosen working folder is where the agent starts; a started conversation keeps its own", async () => {
+  const project = join(folder!, "project-a");
+  mkdirSync(project, { recursive: true });
+  const workspace = new Map<string, unknown>();
+  const p = panel(true, "en", "IPSA", { workspace });
+  await p.send({ type: "ready" });
+  await p.send({ type: "send", text: "where" });
+  await eventually(() => said(p));
+  assert.equal(said(p), `${folder}|read-only`, "every write asks, so the rules always answer");
+
+  pickFrom = (items) => items.find((i) => i.label === "project-a");
+  await p.send({ type: "folder" });
+  assert.equal(offered[0].path, folder);
+  assert.equal(p.last().tabs.length, 2, "the started conversation stays in its folder");
+  assert.deepEqual(p.last().folder, { name: "project-a", path: project });
+  await p.send({ type: "send", text: "where" });
+  await eventually(() => said(p));
+  assert.equal(said(p), `${project}|read-only`);
+  await p.send({ type: "tab", id: p.last().tabs[0].id });
+  assert.equal(p.last().folder.path, folder);
+
+  const again = panel(true, "en", "IPSA", { workspace });
+  await again.send({ type: "ready" });
+  assert.equal(again.view.workingFolder(), project, "kept after a reload");
+});
+
+test("a home is refused as working folder; the folder dialog chooses another", async () => {
+  const p = panel();
+  const { homedir } = await import("node:os");
+  warned.length = 0;
+  await p.view.pickFolder({ fsPath: homedir() } as any);
+  assert.match(warned[0], /not your whole home/);
+  assert.equal(p.view.workingFolder(), folder);
+  dialog = mkdtempSync(join(tmpdir(), "bh-dialog-"));
+  pickFrom = (items) => items.at(-1);
+  await p.view.pickFolder();
+  assert.equal(p.view.workingFolder(), dialog);
+  pickFrom = () => undefined;
+  await p.view.pickFolder();
+  assert.equal(p.view.workingFolder(), dialog, "dismissed: unchanged");
+});
+
+test("the folder's dashboards are buttons: one starts and opens, stops, or says why it did not start", async () => {
+  const project = mkdtempSync(join(tmpdir(), "bh-dash-"));
+  mkdirSync(join(project, "dashboards"));
+  writeFileSync(join(project, "dashboards", "news.py"), "import streamlit as st\n");
+  const file = join(project, "dashboards", "news.py");
+  settings.defaultInterpreterPath = fileURLToPath(new URL("./fixtures/fake-python.sh", import.meta.url));
+  const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", project]]) });
+  await p.send({ type: "ready" });
+  assert.deepEqual(p.last().dashboards, [{ name: "news", file, state: "stopped" }]);
+  const before = links.length;
+  await p.send({ type: "dashboard", file: "/etc/hosts" });
+  assert.equal(links.length, before, "only a listed dashboard runs");
+  await p.send({ type: "dashboard", file });
+  assert.match(links.at(-1)!, /^http:\/\/localhost:\d+\/[0-9a-f]{48}\/$/);
+  assert.equal(p.last().dashboards[0].state, "running");
+  await p.send({ type: "dashboard", file, stop: true });
+  await eventually(() => p.last().dashboards[0].state === "stopped");
+  settings.defaultInterpreterPath = "/nowhere/python";
+  await p.send({ type: "dashboard", file });
+  assert.match(p.last().transcript.at(-1).text, /dashboard news did not start: .*ENOENT/);
+  delete settings.defaultInterpreterPath;
 });

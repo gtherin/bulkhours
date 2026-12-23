@@ -49,6 +49,10 @@
         "reasoning"
       ],
       "default_model": "fast",
+      "model_vision": [
+        "fast",
+        "reasoning"
+      ],
       "model_labels": {
         "fast": "DeepSeek V4.1 Flash",
         "code": "GLM 5.3",

@@ -2,7 +2,7 @@
 // agent can make (read, write, ask permission) goes through `Host`, so this
 // file knows nothing about VS Code and runs as-is under the tests.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import {
   client, methods, ndJsonStream, PROTOCOL_VERSION,
@@ -47,9 +47,15 @@ export class AgentSession {
     this.acceptsImages = opened.images;
     this.canResume = opened.canResume;
     this.resumed = opened.resumed;
+    this.own = new Set(below(child.pid));
   }
 
   get sessionId(): string { return this.active.sessionId; }
+
+  // Whether the agent runs something beside answering: processes started since
+  // its session opened (a background job of dsh dies with it).
+  private readonly own: Set<number>;
+  get working(): boolean { return below(this.child.pid).some((pid) => !this.own.has(pid)); }
 
   // `resume`: the id of a session this agent saved earlier; when it can
   // resume it, the conversation continues with its memory, otherwise a fresh
@@ -110,6 +116,15 @@ export class AgentSession {
     this.conn.close();
     this.child.kill();
   }
+}
+
+// The processes under one, from /proc; none where there is no /proc.
+function below(pid: number | undefined): number[] {
+  try {
+    return readdirSync(`/proc/${pid}/task`)
+      .flatMap((task) => readFileSync(`/proc/${pid}/task/${task}/children`, "utf8").split(" ").filter(Boolean).map(Number))
+      .flatMap((child) => [child, ...below(child)]);
+  } catch { return []; }
 }
 
 type Opened = { active: Active; images: boolean; canResume: boolean; resumed: boolean };
