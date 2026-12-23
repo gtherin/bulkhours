@@ -20,10 +20,9 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 
 /* -- the tabs: one per conversation; the shown one carries the accent line,
  * a working one a breathing dot, one waiting for an answer a solid dot ---- */
-#tabs { display: flex; align-items: stretch; gap: 2px; padding: 4px 8px 0; overflow-x: auto; scrollbar-width: thin;
+#tabs { display: flex; align-items: stretch; gap: 2px; padding: 4px 8px 0; overflow: auto hidden; scrollbar-width: none;
   border-bottom: 1px solid var(--line); flex: none; }
-#tabs::-webkit-scrollbar { height: 3px; }
-#tabs::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+#tabs::-webkit-scrollbar { display: none; }
 .tab { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 12em; flex: none; padding: 4px 4px 5px 10px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--muted); cursor: pointer; font-size: .92em;
   border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -44,8 +43,13 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 .tab:has(.rename) { max-width: none; }
 .tab .rename { width: 11em; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
   border: 1px solid var(--vscode-focusBorder); border-radius: 4px; padding: 1px 4px; }
-#tabs .me { flex: none; position: sticky; right: 0; margin-left: auto; align-self: center; padding: 0 0 0 8px; border: 0;
-  background: var(--vscode-sideBar-background, var(--vscode-editor-background)); cursor: pointer; display: grid; place-items: center; }
+#tabs .end { flex: none; position: sticky; right: 0; margin-left: auto; align-self: stretch; display: flex; align-items: center; gap: 6px;
+  padding-left: 8px; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+#tabs .end:empty { display: none; }
+#tabs .add { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px dashed var(--muted); color: var(--muted); background: none;
+  font-size: 1.1em; line-height: 1; cursor: pointer; }
+#tabs .add:hover { color: var(--accent); border-color: var(--accent); }
+#tabs .me { padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
 #tabs .me img { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: block; }
 #tabs .me:hover img { border-color: var(--accent); }
 #folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: .88em; flex: none; }
@@ -54,6 +58,7 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
   border: 1px solid var(--line); border-radius: 999px; }
 #folder > button.none { border-style: dashed; color: var(--muted); }
 #folder > button:hover, #folder .dash:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#folder > button.on { border-color: var(--accent); color: var(--accent); }
 #folder .dash { gap: 0; }
 #folder .dash i { font-style: normal; font-size: .8em; color: var(--muted); }
 #folder .dash.running i { color: var(--accent); }
@@ -130,6 +135,7 @@ a { color: var(--vscode-textLink-foreground); }
 .welcome p { margin: 0 auto 14px; max-width: 30em; line-height: 1.5; }
 .pending { align-self: stretch; text-align: center; padding: 12px; border-radius: var(--radius); border: 1px dashed var(--line); color: var(--muted); }
 .pending p { margin: 0 0 10px; }
+.pending p.after { margin: 8px 0 0; font-size: .9em; }
 .pending button { font: inherit; cursor: pointer; color: var(--vscode-button-foreground); background: var(--accent); border: 0;
   border-radius: 999px; padding: 5px 16px; }
 .welcome .or { margin: 12px 0 0; font-size: .92em; }

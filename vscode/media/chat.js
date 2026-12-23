@@ -164,6 +164,8 @@
   // tab whose agent works, a ! one that waits for the student's answer.
   let editing = 0;        // the tab being renamed: the strip is not redrawn under it
 
+  strip.addEventListener("wheel", (ev) => { strip.scrollLeft += ev.deltaY; }, { passive: true });   // it has no scroll bar
+
   function tabs(s) {
     strip.hidden = !s.signedIn;
     if (editing) return;
@@ -172,8 +174,10 @@
       + `<span class="name" title="${esc([x.title, x.name, W.renameHint].filter(Boolean).join(" — "))}">${esc(x.title || W.newTab)}</span>`
       + (x.id === s.tab && x.named ? `<button type="button" class="ren" title="${esc(W.renameTab)}" aria-label="${esc(W.renameTab)}">${PENCIL}</button>` : "")
       + `<button type="button" class="x" title="${esc(W.closeTab)}" aria-label="${esc(W.closeTab)}">×</button></span>`).join("")
+      // + : this chat, shared with people.
+      + `<span class="end">` + (s.canShareChat && !s.reading ? `<button type="button" class="add" title="${esc(W.shareChat)}" aria-label="${esc(W.shareChat)}">+</button>` : "")
       // The person, at the end of the strip: their picture opens the platform's links.
-      + (s.avatar ? `<button type="button" class="me" title="${esc(W.linksTitle)}" aria-label="${esc(W.linksTitle)}">${picture(s.avatar)}</button>` : "");
+      + (s.avatar ? `<button type="button" class="me" title="${esc(W.linksTitle)}" aria-label="${esc(W.linksTitle)}">${picture(s.avatar)}</button>` : "") + `</span>`;
     strip.querySelectorAll(".tab").forEach((el) => {
       const id = Number(el.dataset.id);
       el.onclick = (ev) => { if (!ev.target.closest(".x") && id !== s.tab) vscode.postMessage({ type: "tab", id }); };
@@ -183,6 +187,8 @@
       const ren = el.querySelector(".ren");
       if (ren) ren.onclick = () => renameTab(el, id);
     });
+    const add = strip.querySelector(".add");
+    if (add) add.onclick = () => vscode.postMessage({ type: "share", what: "chat" });
     const me = strip.querySelector(".me");
     if (me) me.onclick = () => vscode.postMessage({ type: "links" });
     strip.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -231,7 +237,7 @@
     pagesRow.innerHTML = list.length ? `<span class="lbl">${esc(W.rendersTitle)}</span>` + list.map((r, i) =>
       `<button type="button" data-i="${i}" title="${esc(r.url || r.file)}">${esc(r.url ? `${r.name} ↗` : r.name)}</button>`).join("") : "";
     if (shared.length) pagesRow.innerHTML += `<span class="lbl">${esc(W.sharedTitle)}</span>` + shared.map((r, i) =>
-      `<button type="button" data-shared="${i}" title="${esc(r.file)}">${esc(`${r.name} · ${r.owner}`)}</button>`).join("");
+      `<button type="button" data-shared="${i}" title="${esc(r.file)}">${esc(`${r.kind === "chat" ? `${W.sharedChat}: ` : ""}${r.name} · ${r.owner}`)}</button>`).join("");
     pagesRow.querySelectorAll("[data-shared]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openShared", file: shared[Number(b.dataset.shared)].file }));
     pagesRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openRender", file: list[Number(b.dataset.i)].file }));
   }
@@ -239,15 +245,17 @@
   // The conversation's working folder (a click changes it) and its
   // dashboards: a click opens a page, or starts an app and opens it; x stops it.
   const folderRow = $("folder");
+  const cap = (text) => text[0].toUpperCase() + text.slice(1);
   function folder(s) {
-    folderRow.hidden = !(s.signedIn && s.folder);
+    folderRow.hidden = !(s.signedIn && s.folder) || Boolean(s.reading);
     if (folderRow.hidden) return;
     const list = s.dashboards || [];
     folderRow.innerHTML = `<button type="button" id="wd" class="${s.folder.name ? "" : "none"}" title="${esc(`${W.folderTitle}\n${s.folder.path}${s.python ? `\n${W.python}: ${s.python}` : ""}`)}">`
       + `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4l1.5 1.5h7.5v8.5h-13z"/></svg><span>${esc(s.folder.name || W.folderChoose)}</span></button>`
       + (s.folder.name && s.permissions ? `<button type="button" id="perm">${esc(permLabel(s.permissions))}</button>` : "")
       + (s.folder.name ? `<button type="button" id="owndash" title="${esc(W.dashboardOwnHint)}">${esc(W.dashboardOwn)}</button>` : "")
-      + (s.canShare ? `<button type="button" id="share" title="${esc(W.shareHint)}">${esc(W.share)}</button>` : "")
+      + (s.sharedWith ? `<button type="button" id="shared" class="on" title="${esc(W.shareWithHint)}">${esc(cap(W.shareWith.replace("{people}", s.sharedWith)))}</button>` : "")
+      + (s.canSharePage ? `<button type="button" id="sharepage" title="${esc(W.sharePageHint)}">${esc(W.sharePage)}</button>` : "")
       + list.map((d, i) => `<span class="dash ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""}`
         + ` title="${esc(`${d.state === "running" || d.state === "page" ? W.dashboardOpen : W.dashboardStart}\n${d.file}`)}">`
         + `${d.state === "page" ? "" : `<i aria-hidden="true">${d.state === "running" ? "●" : d.state === "starting" ? "…" : "▶"}</i> `}${esc(d.name)}</button>`
@@ -255,7 +263,8 @@
     $("wd").onclick = () => vscode.postMessage({ type: "folder" });
     folderRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.i)].file }));
     folderRow.querySelectorAll("[data-stop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.stop)].file, stop: true }));
-    if ($("share")) $("share").onclick = () => vscode.postMessage({ type: "share" });
+    if ($("shared")) $("shared").onclick = () => vscode.postMessage({ type: "share", what: "chat" });
+    if ($("sharepage")) $("sharepage").onclick = () => vscode.postMessage({ type: "share", what: "page" });
     if ($("owndash")) $("owndash").onclick = () => vscode.postMessage({ type: "ownDashboard" });
   }
 
@@ -319,8 +328,7 @@
       $("meters").hidden = true;
       return;
     }
-    form.hidden = false;
-    $("meters").hidden = false;
+    form.hidden = $("meters").hidden = Boolean(s.reading);
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const switched = s.tab !== shownTab;
     if (switched) { shownTab = s.tab; shown = s.transcript.length; }
@@ -338,6 +346,9 @@
     else if (s.pending) log.innerHTML += `<div class="pending"><p>${esc(W.pendingHint)}</p><button type="button" id="runpending">▶ ${esc(W.runPending)}</button></div>`;
     else if (s.busy) log.innerHTML += `<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
       + `<span class="name">${esc(label)}</span> <span class="verb">${esc(W.thinkingVerb)}</span><span class="activity"></span></div>`;
+    if (s.reading) log.innerHTML += `<div class="pending"><p>${esc((s.reading.ended ? W.readingEnded : W.readingOf).replace("{owner}", s.reading.owner))}</p>`
+      + (s.reading.ended ? "" : `<button type="button" id="readcopy">${esc(W.readingCopy)}</button><p class="after">${esc(W.readingHint)}</p>`) + `</div>`;
+    if ($("readcopy")) $("readcopy").onclick = () => vscode.postMessage({ type: "continueShared" });
     if ($("runpending")) $("runpending").onclick = () => vscode.postMessage({ type: "runPending" });
     lastState = s;
     drawActivity();

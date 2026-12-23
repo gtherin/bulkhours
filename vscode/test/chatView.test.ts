@@ -3,7 +3,7 @@
 // agent is the real fake ACP agent from fixtures/, so the round trip is real.
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -967,6 +967,7 @@ test("each chat has its own dashboard: made from the examples at the first click
   delete settings.defaultInterpreterPath;
 });
 
+let pickPage = "";
 test("a page is shared with who was ticked, after a warning; nobody ticked ends it", async () => {
   const home = mkdtempSync(join(tmpdir(), "bh-home-")), project = join(home, "p"), was = process.env.HOME;
   mkdirSync(join(project, "dashboards"), { recursive: true });
@@ -978,23 +979,73 @@ test("a page is shared with who was ticked, after a warning; nobody ticked ends 
     const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", project]]) });
     p.view.etc = home;
     await p.send({ type: "ready" });
-    assert.equal(p.last().canShare, true);
+    assert.equal(p.last().canSharePage, true);
+    pickPage = "ports";
     const place = join(home, "shared/research/shared-dashboards");
     let who = ["carla"];
-    pickFrom = (items, o) => (o.canPickMany ? items.filter((i: any) => who.includes(i.who)) : items[0]);
+    pickFrom = (items, o) => (o.canPickMany ? items.filter((i: any) => who.includes(i.who)) : items.find((i: any) => i.item?.name === pickPage));
     confirmAnswer = "no";
-    await p.send({ type: "share" });
+    await p.send({ type: "share", what: "page" });
     assert.equal(existsSync(place), false, "nothing leaves before the yes");
     confirmAnswer = "yes";
-    await p.send({ type: "share" });
+    await p.send({ type: "share", what: "page" });
     assert.match(warned.at(-1)!, /Share "ports" with carla\?/);
     const [dir] = readdirSync(place);
     assert.deepEqual(JSON.parse(readFileSync(join(place, dir, "share.json"), "utf8")).people, ["carla"]);
     assert.deepEqual(p.last().shared, [], "one's own is not listed as received");
     who = [];
-    await p.send({ type: "share" });
+    await p.send({ type: "share", what: "page" });
     assert.deepEqual(readdirSync(place), []);
   } finally { process.env.HOME = was; pickFrom = () => undefined; confirmAnswer = "yes"; }
+});
+
+test("a whole chat is shared: said before and all along; a colleague reads it as it goes on, and continues a copy", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bh-home-")), was = process.env.HOME;
+  mkdirSync(join(home, "p")); mkdirSync(join(home, "shared/research"), { recursive: true });
+  writeFileSync(join(home, "group"), `research:x:${statSync(home).gid}:carla,simon\n`);
+  process.env.HOME = home;
+  try {
+    const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", join(home, "p")]]) });
+    p.view.etc = home;
+    await p.send({ type: "ready" });
+    assert.equal(p.last().canShareChat, false, "nothing said, nothing to share");
+    await p.send({ type: "send", text: "hello there" });
+    pickFrom = (items, o) => (o.canPickMany ? items.filter((i: any) => i.who === "carla") : items[0]);
+    await p.send({ type: "share", what: "chat" });
+    assert.match(warned.at(-1)!, /EVERYTHING in this chat with carla/);
+    assert.equal(p.last().sharedWith, "carla");
+    const place = join(home, "shared/research/shared-chats"), dir = join(place, readdirSync(place)[0]);
+    const file = join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!);
+    await p.send({ type: "send", text: "said later" });
+    assert.match(readFileSync(file, "utf8"), /said later/);
+
+    // Read by carla: what her own panel would list.
+    const c = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", join(home, "p")]]) });
+    const seen = { kind: "chat", name: "hello there", owner: "guillaume", mine: false, group: "research", file, people: ["carla"], source: "" };
+    let shares = [seen];
+    (c.view as any).sharedNow = () => ({ groups: [], shares });
+    await c.send({ type: "ready" });
+    await c.send({ type: "openShared", file });
+    assert.deepEqual(c.last().reading, { owner: "guillaume", ended: false });
+    const count = c.last().transcript.length;
+    await c.send({ type: "send", text: "not mine to write in" });
+    await c.send({ type: "clear" });
+    assert.equal(c.last().transcript.length, count);
+    await p.send({ type: "send", text: "and more" });
+    utimesSync(file, new Date(), new Date(Date.now() + 5000));
+    c.view.follow();
+    await eventually(() => c.last().transcript.length > count);
+    const before = readFileSync(file, "utf8");
+    await c.send({ type: "continueShared" });
+    assert.equal(c.last().reading, null);
+    await c.send({ type: "send", text: "my own question" });
+    assert.equal(readFileSync(file, "utf8"), before, "theirs is untouched");
+    assert.match(JSON.stringify(c.last().transcript), /and more.*my own question/s);
+    await c.send({ type: "openShared", file });
+    shares = [];
+    c.view.follow();
+    await eventually(() => c.last().reading?.ended === true);
+  } finally { process.env.HOME = was; pickFrom = () => undefined; }
 });
 
 const project = () => mkdtempSync(join(tmpdir(), "bh-proj-"));

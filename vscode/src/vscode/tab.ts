@@ -72,6 +72,8 @@ export class Tab {
   // A request written in the record and never run (a conversation another
   // tool prepared): Start runs it as it is.
   pending = "";
+  // Someone else's conversation, only read here: whose, and its shared file.
+  reading: { owner: string; file: string; mtime: number; ended: boolean } | undefined;
   // The session's name (conversationStore): the key of its run directory
   // and of its status for monitoring pages. Empty until its first question.
   name = "";
@@ -139,6 +141,7 @@ export class Tab {
   // session resumed at the next message (or handed over).
   take(o: Opened): void {
     this.forget();
+    this.reading = undefined;
     this.transcript = o.transcript;
     this.conversation = o.conversation;
     this.paused = { sessionId: o.header.session, launchKey: `${o.header.agent}|${o.header.model}` };
@@ -152,6 +155,13 @@ export class Tab {
     const last = o.transcript[o.transcript.length - 1];
     this.pending = o.pending && !o.started && last?.kind === "user" ? last.text : "";
     this.choice = { agent: o.header.agent, model: o.header.model };
+  }
+
+  // Shows a conversation a colleague shares: nothing is sent from it.
+  look(o: Opened, title: string, owner: string, file: string, mtime: number): void {
+    this.transcript = o.transcript;
+    this.title = title;
+    this.reading = { owner, file, mtime, ended: false };
   }
 
   // Another working folder. An agent session cannot move: the next message
@@ -174,6 +184,7 @@ export class Tab {
   // Clear: a new conversation in this tab (the old one stays in the history).
   clear(): void {
     this.forget();
+    this.reading = undefined;
     this.conversation = undefined;
     this.prime = false;
     this.title = "";
@@ -220,7 +231,7 @@ export class Tab {
   }
 
   async send(text: string, pasted: Pasted[] = [], written = false): Promise<void> {
-    if (this.busy || !text.trim()) return;
+    if (this.busy || this.reading || !text.trim()) return;
     this.pending = "";
     this.changes.begin();
     this.busy = true;

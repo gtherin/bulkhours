@@ -18,7 +18,8 @@ import { existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Dashboards, dashboardsIn, freePort, ownPage, pageOf, type Dashboard } from "../core/dashboards.ts";
-import { EVERYONE, groupsOf, refresh, share, sharesIn, unshare, type Group, type Share } from "../core/sharing.ts";
+import { EVERYONE, groupsOf, refresh, share, sharesIn, reach, unshare, withoutKeys, type Group, type Item, type Share } from "../core/sharing.ts";
+import { plain } from "../core/transcript.ts";
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
 
 type FromPanel =
@@ -29,7 +30,7 @@ type FromPanel =
   | { type: "permission"; id: number; optionId: string | null }
   | { type: "tab"; id: number } | { type: "closeTab"; id: number } | { type: "rename"; id: number; title: string }
   | { type: "openFile"; path: string; line?: number; endLine?: number } | { type: "links" } | { type: "folder" }
-  | { type: "dashboard"; file: string; stop?: boolean } | { type: "ownDashboard" } | { type: "share" } | { type: "openShared"; file: string } | { type: "undo" } | { type: "diff"; i: number }
+  | { type: "dashboard"; file: string; stop?: boolean } | { type: "ownDashboard" } | { type: "share"; what: "chat" | "page" } | { type: "openShared"; file: string } | { type: "continueShared" } | { type: "undo" } | { type: "diff"; i: number }
   | { type: "permissions"; inside?: string; outside?: string; drop?: number; add?: boolean }
   | { type: "openConversation"; file: string } | { type: "openRender"; file: string } | { type: "runPending" };
 
@@ -58,6 +59,10 @@ const MAX_RUNNING = 3;
 const RECENT = 200;
 
 const SHARED_MS = 10_000;
+// A shared chat being read is looked at again this often.
+const FOLLOW_MS = 5_000;
+// What the panel may ask while a colleague's chat is shown: nothing that acts in it.
+const WHILE_READING = new Set<FromPanel["type"]>(["ready", "tab", "closeTab", "newChat", "openShared", "continueShared", "openFile", "links", "openConversation", "signIn", "signInCode"]);
 
 export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, TabHost {
   private view: vscode.WebviewView | undefined;
@@ -119,6 +124,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   dispose(): void {
     clearTimeout(this.spendTimer);
     clearTimeout(this.keyTimer);
+    clearInterval(this.readingTimer);
     this.dashboards.dispose();
     this.sides.dispose();
     this.tabs.forEach((t) => t.dispose());
@@ -315,43 +321,108 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     return this.sharedCache;
   }
 
-  // The HTML pages this conversation shows: what it can share.
-  private pagesOf(tab: Tab): { name: string; file: string }[] {
-    const pages = [...this.dashboardsOf(tab).filter((d) => d.kind === "page"),
-      ...this.rendersOf(tab).filter((r) => !r.url).map((r) => ({ name: r.name.replace(/\.html?$/i, ""), file: r.file }))];
-    return pages.map(({ name, file }) => ({ name, file: realPlace(file) })).filter((p, i, all) => all.findIndex((x) => x.file === p.file) === i);
+  // A colleague's chat, in a tab of its own: read, and followed as it goes on.
+  private readingTimer: ReturnType<typeof setInterval> | undefined;
+  private openChat(s: Share): void {
+    const open = this.tabs.find((x) => x.reading?.file === s.file);
+    if (open) return this.show(open);
+    const o = this.store.read(s.file);
+    if (!o) return;
+    const tab = this.active.empty && !this.active.busy ? this.active : this.addTab();
+    tab.look(o, s.name, s.owner, s.file, statSync(s.file).mtimeMs);
+    this.readingTimer ??= setInterval(() => this.follow(), FOLLOW_MS);
+    this.readingTimer.unref?.();
+    this.show(tab);
   }
 
-  // Share: which page, which group, who; nobody ticked ends the sharing.
-  private async share(tab: Tab): Promise<void> {
-    const { groups, shares } = this.sharedNow(true);
-    const mine = shares.filter((s) => s.mine);
-    const names = (people: string[], group: string) => (people.includes(EVERYONE) ? t(this.lang, "shareEveryone", { group }) : people.join(", "));
-    const pages = this.pagesOf(tab);
-    const page = await vscode.window.showQuickPick([...pages, ...mine.filter((s) => !pages.some((p) => p.file === s.source)).map((s) => ({ name: s.name, file: s.source }))]
-      .map((p) => ({ ...p, label: p.name, detail: p.file, description: mine.filter((s) => s.source === p.file).map((s) => t(this.lang, "shareWith", { people: names(s.people, s.group) })).join(" · ") })),
-      { title: t(this.lang, "shareTitle"), placeHolder: t(this.lang, "sharePage") });
-    if (!page) return;
-    const group = groups.length === 1 ? groups[0] : (await vscode.window.showQuickPick(groups.map((g) => ({ label: g.name, description: g.people.join(", "), g })),
-      { title: t(this.lang, "shareTitle"), placeHolder: t(this.lang, "shareGroup") }))?.g;
-    if (!group) return;
-    const known = mine.find((s) => s.source === page.file && s.group === group.name);
-    const picks = await vscode.window.showQuickPick([{ label: t(this.lang, "shareEveryone", { group: group.name }), who: EVERYONE }, ...group.people.map((p) => ({ label: p, who: p }))]
-      .map((x) => ({ ...x, picked: known?.people.includes(x.who) ?? false })), { title: t(this.lang, "shareTitle"), placeHolder: t(this.lang, "sharePeople"), canPickMany: true });
-    if (!picks) return;
-    const people = picks.some((x) => x.who === EVERYONE) ? [EVERYONE] : picks.map((x) => x.who);
-    if (!people.length) { if (known) unshare(known); }
-    else {
-      const size = (statSync(page.file).size / 1e6).toFixed(1);
-      const yes = t(this.lang, "share"), look = t(this.lang, "shareLook");
-      const answer = await vscode.window.showWarningMessage(t(this.lang, "shareSure", { name: page.name, people: names(people, group.name) }),
-        { modal: true, detail: t(this.lang, "shareDetail", { size, group: group.name }) }, yes, look);
-      if (answer === look) return showPage(page.file, this.lang, page.name);
-      if (answer !== yes) return;
-      share(group, userInfo(), page, people);
+  follow(): void {
+    const reading = this.tabs.filter((x) => x.reading);
+    if (!reading.length) { clearInterval(this.readingTimer); this.readingTimer = undefined; return; }
+    const { shares } = this.sharedNow(true);
+    for (const tab of reading) {
+      const r = tab.reading!, s = shares.find((x) => x.file === r.file);
+      try {
+        const mtime = s ? statSync(r.file).mtimeMs : 0;
+        if (s ? mtime === r.mtime && !r.ended : r.ended) continue;
+        const o = s && this.store.read(r.file);
+        if (s && o) tab.look(o, s.name, s.owner, s.file, mtime); else r.ended = true;
+        if (tab === this.active) void this.render();
+      } catch (e) { this.log.append(`shared chat not read: ${(e as Error).message}\n`); }
     }
+  }
+
+  // Theirs stays as it is: this person's own copy goes on, in this folder.
+  private async continueShared(tab: Tab): Promise<void> {
+    if (!tab.reading) return;
+    const o = this.store.continued(tab.reading.file, tab.title, { cwd: this.workingFolder() ?? homedir(), school: this.schoolId });
+    if (!o) return;
+    tab.take(o);
+    this.recentCache = undefined;
+    this.show(tab);
+  }
+
+  // Who the shown chat is shared with, said on its button all along: what is
+  // written later goes to them too.
+  private chatSharedWith(tab: Tab): string {
+    const file = tab.conversation && realPlace(tab.conversation.file);
+    return file ? this.sharedNow().shares.filter((s) => s.mine && s.source === file).map((s) => this.namesOf(s.people, s.group)).join(", ") : "";
+  }
+
+  private namesOf(people: string[], group: string): string {
+    return people.includes(EVERYONE) ? t(this.lang, "shareEveryone", { group }) : people.join(", ");
+  }
+
+  // The HTML pages this conversation shows: what it can share.
+  private pagesOf(tab: Tab): Item[] {
+    const pages = [...this.dashboardsOf(tab).filter((d) => d.kind === "page"),
+      ...this.rendersOf(tab).filter((r) => !r.url).map((r) => ({ name: r.name.replace(/\.html?$/i, ""), file: r.file }))];
+    return pages.map(({ name, file }) => ({ kind: "dashboard" as const, name, file: realPlace(file) })).filter((p, i, all) => all.findIndex((x) => x.file === p.file) === i);
+  }
+
+  // Which page: one this chat shows, or anything shared already, to end it.
+  private async pickPage(tab: Tab): Promise<Item | undefined> {
+    const mine = this.sharedNow(true).shares.filter((s) => s.mine), here = this.pagesOf(tab);
+    return (await vscode.window.showQuickPick([...here, ...mine.filter((s) => !here.some((p) => p.file === s.source)).map((s): Item => ({ kind: s.kind, name: s.name, file: s.source }))]
+      .map((p) => ({ item: p, label: p.kind === "chat" ? t(this.lang, "shareAChat", { name: p.name }) : p.name, detail: p.kind === "chat" ? "" : p.file,
+        description: mine.filter((s) => s.source === p.file).map((s) => t(this.lang, "shareWith", { people: this.namesOf(s.people, s.group) })).join(" · ") })),
+      { title: t(this.lang, "sharePage"), placeHolder: t(this.lang, "sharePagePick") }))?.item;
+  }
+
+  // Share: who, by name or a whole team; nobody ticked ends the sharing. The
+  // team's folder that holds it follows from who was picked.
+  private async share(tab: Tab, what: "chat" | "page"): Promise<void> {
+    const item: Item | undefined = what === "page" ? await this.pickPage(tab)
+      : tab.conversation && { kind: "chat", name: tab.title || tab.name, file: realPlace(tab.conversation.file) };
+    if (!item) return;
+    const { groups, shares } = this.sharedNow(true);
+    const known = shares.filter((s) => s.mine && s.source === item.file);
+    const everyone = [...new Set(groups.flatMap((g) => g.people))].sort();
+    const picks = await vscode.window.showQuickPick([
+      ...everyone.map((who) => ({ label: who, who, team: "", description: groups.filter((g) => g.people.includes(who)).map((g) => g.name).join(", "), picked: known.some((s) => s.people.includes(who)) })),
+      ...groups.map((g) => ({ label: t(this.lang, "shareEveryone", { group: g.name }), who: EVERYONE, team: g.name, description: String(g.people.length), picked: known.some((s) => s.group === g.name && s.people.includes(EVERYONE)) })),
+    ], { title: t(this.lang, item.kind === "chat" ? "shareChat" : "sharePage"), placeHolder: t(this.lang, "sharePeople"), canPickMany: true, matchOnDescription: true });
+    if (!picks) return;
+    const whole = groups.filter((g) => picks.some((x) => x.team === g.name));
+    const to = new Map<Group, string[]>([...whole.map((g): [Group, string[]] => [g, [EVERYONE]]),
+      ...reach(groups.filter((g) => !whole.includes(g)), picks.filter((x) => !x.team && !whole.some((g) => g.people.includes(x.who))).map((x) => x.who))]);
+    if (to.size && !(await this.sureToShare(item, to))) return;
+    known.filter((s) => ![...to.keys()].some((g) => g.name === s.group)).forEach(unshare);
+    to.forEach((people, group) => share(group, userInfo(), item, people));
     this.sharedCache = undefined;
     await this.render();
+  }
+
+  // Said before anything leaves: all of what goes, to whom, and who else could.
+  private async sureToShare(item: Item, to: Map<Group, string[]>): Promise<boolean> {
+    const chat = item.kind === "chat", all = chat ? this.store.read(item.file)?.transcript ?? [] : [];
+    const said = { name: item.name, people: [...to].map(([g, p]) => this.namesOf(p, g.name)).join(", "), group: [...to.keys()].map((g) => g.name).join(", "),
+      questions: all.filter((e) => e.kind === "user").length, steps: all.filter((e) => e.kind === "tool").length, size: (statSync(item.file).size / 1e6).toFixed(1) };
+    const yes = t(this.lang, chat ? "shareAll" : "share"), look = t(this.lang, "shareLook");
+    const answer = await vscode.window.showWarningMessage(t(this.lang, chat ? "shareChatSure" : "shareSure", said),
+      { modal: true, detail: t(this.lang, chat ? "shareChatDetail" : "shareDetail", said) }, yes, look);
+    if (answer === look && chat) await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: "markdown", content: withoutKeys(plain(all)) }), { preview: true });
+    else if (answer === look) showPage(item.file, this.lang, item.name);
+    return answer === yes;
   }
 
   // Read at most every two seconds, as the pages (rendersOf).
@@ -476,19 +547,22 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   private async onPanel(m: FromPanel): Promise<void> {
     const tab = this.active;
+    if (tab.reading && !WHILE_READING.has(m.type)) return;
     switch (m.type) {
       case "send": return this.send(tab, m.text, m.images ?? []);
       case "tab": case "closeTab": case "rename": return this.onStrip(m);
       case "openFile": return openFile(m, this.active.folder);
       case "folder": return this.pickFolder();
       case "permissions": return this.setPermissions(tab, m);
-      case "share": return this.share(tab);
+      case "share": return this.share(tab, m.what === "page" ? "page" : "chat");
       case "openShared": {
         // Only one the list offered: the panel never names a file of its own.
         const s = this.sharedNow(true).shares.find((x) => !x.mine && x.file === m.file);
+        if (s?.kind === "chat") return this.openChat(s);
         if (s) showPage(s.file, this.lang, `${s.name} · ${s.owner}`);
         return;
       }
+      case "continueShared": return this.continueShared(tab);
       case "ownDashboard": return this.ownDashboard(tab);
       case "dashboard": return this.dashboard(tab, m.file, m.stop);
       case "undo": return tab.undo();
@@ -637,6 +711,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   }
 
   turnEnded(): void {
+    this.sharedCache = undefined;        // a shared chat gave an answer: its readers get it
     void this.refreshCredits();
     clearTimeout(this.spendTimer);
     this.spendTimer = setTimeout(() => void this.refreshCredits(), SPEND_LANDS_MS);
@@ -721,8 +796,9 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
         name: g.kind === "command" ? g.of : basename(g.of) + (g.kind === "folder" ? "/" : "") })) },
       dashboards: this.dashboardsShown(tab).map(({ name, file, kind }) => ({ name, file, state: kind === "page" ? "page" : this.dashboards.state(file) })),
       recent: tab.empty ? this.recent() : [],
-      canShare: this.sharedNow().shares.some((s) => s.mine) || (this.sharedNow().groups.length > 0 && this.pagesOf(tab).length > 0),
-      shared: this.sharedNow().shares.filter((s) => !s.mine).map(({ name, owner, file }) => ({ name, owner, file })),
+      canShareChat: this.sharedNow().groups.length > 0 && Boolean(tab.conversation), canSharePage: this.sharedNow().groups.length > 0 && this.pagesOf(tab).length > 0,
+      sharedWith: this.chatSharedWith(tab), reading: tab.reading ? { owner: tab.reading.owner, ended: tab.reading.ended } : null,
+      shared: this.sharedNow().shares.filter((s) => !s.mine).map(({ kind, name, owner, file }) => ({ kind, name, owner, file })),
       renders: this.rendersOf(tab).map(({ name, file, url }) => ({ name, file, ...(url ? { url } : {}) })),
       pending: Boolean(tab.pending) && !tab.busy,
     });
@@ -777,7 +853,7 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
   "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "linksTitle", "recentTitle", "questionsCount", "pasteCode", "rendersTitle", "runPending", "pendingHint",
-  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "share", "shareHint", "sharedTitle",
+  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "sharePage", "sharePageHint", "shareChat", "sharedTitle", "shareWith", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint",
   "permissions", "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 
