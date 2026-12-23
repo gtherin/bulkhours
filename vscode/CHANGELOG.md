@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.55 — 2026-12-23
+
+- + beside your picture shares the whole chat, to read, with people of your Forgejo teams, picked by name. The question before says that everything goes, folded output and what is said later included; while it lasts the chat says "Shared with …". What looks like a key is taken out.
+- A colleague reads it as it goes on, and can continue it in a copy of their own.
+- No scroll bar in the row of tabs: the mouse wheel moves it.
+
 ## 0.1.54 — 2026-12-23
 
 - Share: a dashboard page can be shared, read only, with people of a group that has a folder in ~/shared. They find it under "Shared with you", always in its latest version; only its owner can change it or stop sharing it.

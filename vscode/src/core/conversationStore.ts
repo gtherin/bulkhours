@@ -187,6 +187,18 @@ export class ConversationStore {
     return file;
   }
 
+  // Someone else's conversation, gone on with here as this person's own: a new
+  // record, in this folder, with no agent session and no name of its own yet.
+  continued(file: string, title: string, own: Pick<Header, "cwd" | "school">): Opened | undefined {
+    const from = this.read(file);
+    if (!from) return undefined;
+    const c = this.start({ ...own, agent: from.header.agent, model: from.header.model, session: "" });
+    c.rename(title);
+    const kept = [...lines(file)].filter((l) => /^\{"t":"(prompt|update|stop)"/.test(l));
+    if (kept.length) appendFileSync(c.file, kept.join("\n") + "\n");
+    return this.read(c.file);
+  }
+
   // Every record of the state folder, oldest first (file names begin with
   // their time), whatever folder holds it.
   private all(): string[] {

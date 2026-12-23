@@ -33,6 +33,20 @@ export function addNotice(t: Transcript, text: string): Transcript {
   return [...t, { kind: "notice", text }];
 }
 
+// All of it as text, folded parts included: what a shared chat gives to read.
+export function plain(t: Transcript): string {
+  return t.map((e) => {
+    switch (e.kind) {
+      case "user": return `## Question\n\n${e.text}${e.images?.length ? `\n\n[${e.images.length} pasted picture(s)]` : ""}`;
+      case "agent": return `## Answer\n\n${e.text}`;
+      case "thought": return `## Thinking\n\n${e.text}`;
+      case "tool": return [`## ${e.title}`, e.target ?? "", ...e.diffs.map((d) => `${d.path}\n\n${d.oldText ?? ""}\n\n->\n\n${d.newText}`), e.output].filter(Boolean).join("\n\n");
+      case "plan": return `## Plan\n\n${e.entries.map((x) => `- ${x.content}`).join("\n")}`;
+      default: return e.text;
+    }
+  }).join("\n\n");
+}
+
 // The tool the agent is running, for the panel's activity line: set when a
 // tool starts, cleared when it ends, kept otherwise.
 export function runningTool(u: SessionUpdate, current: string): string {
