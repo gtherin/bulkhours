@@ -57,7 +57,7 @@
   }
 
   // Only data:image URLs the extension built itself are ever drawn.
-  const { people, face, PENCIL, EYE } = globalThis.bhPeople;
+  const { people, face, picture, PENCIL, EYE } = globalThis.bhPeople;
 
   // Who asked, when it was not the person looking.
   function asker(e, s) {
