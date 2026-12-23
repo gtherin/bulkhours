@@ -58,7 +58,7 @@ test("an answer is followed as it is written, without its keys, and taken in onc
   let told = soFar(s, ben, 1, [ask("mine"), ...own.running()], "");
   assert.deepEqual(seen(), ["mine", "It is "]);
   say("7, token=abcdefghijklmnop");
-  told = soFar(s, ben, 1, [ask("mine"), ...own.running()], told);
+  for (let i = 0; i < 200 && !seen()[1].includes("7"); i++) { told = soFar(s, ben, 1, [ask("mine"), ...own.running()], told); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); }
   assert.deepEqual(seen(), ["mine", "It is 7, token=[key removed]"]);
   assert.equal(takeIn(s, record, 0, home), 0, "not in the record before its end");
   own.end("end_turn");

@@ -23,6 +23,7 @@ import { Dashboards, dashboardsIn, freePort, hasOwn, ownPage, type Dashboard } f
 import { accounts, DASHBOARD, groupsOf, hubOf, keyOf, loginOf, oldShares, refresh, share, sharesIn, unshare, withoutKeys, type Group, type Hub, type Item, type Me, type Share } from "../core/sharing.ts";
 import { addNotice, plain } from "../core/transcript.ts";
 import { askingNow, waitingIn, entriesOf, mayWrite, pulse, sameShare, since, takeIn, togetherIn, turnsOf } from "../core/together.ts";
+import { adopted, copyOf, jupyterChats, type JupyterChat } from "../core/jupyterChats.ts";
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
 
 type FromPanel =
@@ -35,7 +36,7 @@ type FromPanel =
   | { type: "openFile"; path: string; line?: number; endLine?: number } | { type: "folder" }
   | { type: "dashboard"; file: string; stop?: boolean } | { type: "ownDashboard" } | { type: "share" } | { type: "openShared"; file: string } | { type: "continueShared" } | { type: "joinShared" } | { type: "undo" } | { type: "diff"; i: number }
   | { type: "permissions"; inside?: string; outside?: string; drop?: number; add?: boolean }
-  | { type: "openConversation"; file: string } | { type: "pickShared" } | { type: "runPending" };
+  | { type: "openConversation"; file: string } | { type: "pickShared" } | { type: "bringJupyter" } | { type: "runPending" };
 
 type Credits = { spent: number; budget: number; currency: "USD" | "EUR" };
 // LiteLLM writes spend in batches (about a minute, measured 2026-11-10): the
@@ -47,8 +48,6 @@ const KEY_RETRIES = 20;
 // 500 MB for Claude Code, measured 2026-11-10; a shared GPU machine holds one
 // per student) - only when it saves its sessions and can resume them.
 const IDLE_MS = 15 * 60_000;
-// Conversations kept this long after their last turn (ADR-0223).
-const KEEP_DAYS = 90;
 // The open tabs of a project, as conversation records, back after a reload:
 // pointers only, the record stays the one source (ADR-0223).
 const OPEN_TABS = "bulkhours.tabs";
@@ -181,7 +180,6 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     if (this.restored) return;
     this.restored = true;
     try {
-      this.store.prune(KEEP_DAYS);
       const folder = this.workingFolder();
       if (!folder || !this.active.empty) return;
       const saved = this.ctx.workspaceState?.get<{ files: string[]; active: string }>(OPEN_TABS);
@@ -244,6 +242,37 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
         people: shares.filter((s) => s.mine && s.source === realPlace(c.file)).map((s) => this.namesOf(s.people, s.writers)).join(", ") })),
       theirs: theirs.map((s) => ({ name: s.name, owner: s.owner, file: s.file, writes: mayWrite(s, this.me.username) })),
     };
+  }
+
+  // What this person asked in JupyterLab before this chat was there, on a
+  // platform that has one. One already copied here is among their chats.
+  jupyter(): JupyterChat[] {
+    if (!this.school.connection) return [];
+    const copies = this.conversations().map((c) => basename(c.file));
+    return jupyterChats(homedir()).filter((c) => !copies.some((f) => f.endsWith(copyOf(c))));
+  }
+
+  openJupyter(c: JupyterChat): Promise<void> {
+    this.jupyterCache = undefined;
+    return this.open(this.store.adopt(...adopted(c, this.me.username, this.schoolId)));
+  }
+
+  // All of them at once, each with its own dates; what cannot be read is said, never dropped silently.
+  async bringJupyter(): Promise<void> {
+    let n = 0;
+    for (const c of this.jupyter()) {
+      try { this.store.adopt(...adopted(c, this.me.username, this.schoolId)); n++; } catch (e) { void vscode.window.showWarningMessage(`${c.path}: ${(e as Error).message}`); }
+    }
+    this.recentCache = this.jupyterCache = undefined;
+    if (n) void vscode.window.showInformationMessage(t(this.lang, "broughtJupyter", { n }));
+    await this.render();
+  }
+
+  // For the empty panel's button: a look through folders, not at every drawing.
+  private jupyterCache: { at: number; n: number } | undefined;
+  private jupyterLeft(): number {
+    if (!this.jupyterCache || Date.now() - this.jupyterCache.at > 300_000) this.jupyterCache = { at: Date.now(), n: this.jupyter().length };
+    return this.jupyterCache.n;
   }
 
   // Only one the list offered: the panel never names a file of its own.
@@ -811,6 +840,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
         }
         return tab.runPending();
       case "pickShared": return this.pickShared(tab);
+      case "bringJupyter": return this.bringJupyter();
       case "openConversation":
         // Only one the list offered: the page never names a file of its own.
         if (this.conversations().some((c) => c.file === m.file)) await this.open(m.file);
@@ -1049,6 +1079,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
         name: g.kind === "command" ? g.of : basename(g.of) + (g.kind === "folder" ? "/" : "") })) },
       running: this.running(tab).map(({ name, file }) => ({ name, file, state: this.dashboards.state(file) })),
       recent: tab.empty ? this.recent() : [],
+      jupyter: tab.empty ? this.jupyterLeft() : 0,
       canShareChat: this.sharedNow().groups.length > 0 && Boolean(tab.conversation) && !tab.shared,
       sharedWith: this.chatSharedWith(tab), reading: tab.reading ? { owner: tab.reading.owner, ended: tab.reading.ended, mayWrite: tab.reading.mayWrite, several: tab.reading.several } : null,
       me: this.me.username, faces: this.facesIn(tab), asked: tab.asked ?? (tab.elsewhere ? { by: this.me.username, entries: [] } : null), theirs: Boolean(this.theirsIn(tab)),
@@ -1118,7 +1149,7 @@ function safeLabel(f: () => string): string {
 const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send", "stop", "model", "thinking", "output", "noChange", "startingAgent",
   "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
   "suggestGraphs", "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
-  "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "recentTitle", "questionsCount", "pasteCode", "readOnly", "folderMove", "permShortAsk", "permShortRead", "runPending", "pendingHint",
+  "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "recentTitle", "bringJupyter", "questionsCount", "pasteCode", "readOnly", "folderMove", "permShortAsk", "permShortRead", "runPending", "pendingHint",
   "folderTitle", "folderChoose", "folderFixed", "folderNone", "folderNoneHint", "dashboardOpen", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "dashboardTheirHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn", "sendLater", "waitingSend", "waitingDrop", "waitingHurry", "waitingImages",
   "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];

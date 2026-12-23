@@ -97,17 +97,18 @@ test("the status bar shows the budget, amber from 80 %, red when spent, hidden w
 
 test("+ offers a new chat, one's own with who is in them, and those shared with whose they are", async () => {
   const done: string[] = [];
-  const view = (mine: any[], theirs: any[]): any => ({ newChat: () => done.push("new"), open: async (f: string) => { done.push(f); }, openShared: (f: string) => { done.push(f); }, chats: () => ({ mine, theirs }) });
+  const view = (mine: any[], theirs: any[], before: any[] = []): any => ({ newChat: () => done.push("new"), open: async (f: string) => { done.push(f); }, openShared: (f: string) => { done.push(f); }, chats: () => ({ mine, theirs }), jupyter: () => before, openJupyter: async (c: any) => { done.push(c.title); } });
   const before = offered.length;
   await chats(view([], []));
   assert.deepEqual([done, offered.length], [["new"], before], "nothing else to open: no list");
-  const full = view([{ file: "/m", title: "Ports", cwd: "/home/g/ports", updated: 0, questions: 2, model: "fast", people: "carla (can edit)", open: true }, { file: "/a", title: "Old", cwd: "/home/g/old", updated: 0, questions: 1, model: "fast", people: "", open: false }], [{ file: "/t", name: "hackathon3", owner: "ann", writes: true }]);
+  const full = view([{ file: "/m", title: "Ports", cwd: "/home/g/ports", updated: 0, questions: 2, model: "fast", people: "carla (can edit)", open: true }, { file: "/a", title: "Old", cwd: "/home/g/old", updated: 0, questions: 1, model: "fast", people: "", open: false }], [{ file: "/t", name: "hackathon3", owner: "ann", writes: true }], [{ path: "/h/maqi.chat", title: "Ports?", questions: 2, updated: 0, id: "x" }]);
   quickPick = (items) => items[0]; await chats(full);
   assert.deepEqual(offered.at(-1)!.map((i: any) => [i.label, i.description]), [["$(add) New chat", undefined], ["Open", undefined],
-    ["$(comment-discussion) Ports", "ports · shared with carla (can edit)"], ["Archived", undefined], ["$(archive) Old", "old"], ["Shared with you", undefined], ["$(account) hackathon3", "ann"]]);
+    ["$(comment-discussion) Ports", "ports · shared with carla (can edit)"], ["Archived", undefined], ["$(archive) Old", "old"], ["Shared with you", undefined], ["$(account) hackathon3", "ann"], ["From JupyterLab", undefined], ["$(comment-discussion) Ports?", "maqi.chat"]]);
   quickPick = (items) => items[2]; await chats(full);
   quickPick = (items) => items[4]; await chats(full);
   quickPick = (items) => items[6]; await chats(full);
+  quickPick = (items) => items[8]; await chats(full);
   quickPick = () => undefined; await chats(full);
-  assert.deepEqual(done, ["new", "new", "/m", "/a", "/t"]);
+  assert.deepEqual(done, ["new", "new", "/m", "/a", "/t", "Ports?"]);
 });

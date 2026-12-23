@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 — 2026-12-23
+
+- MaQI: the same chat inside JupyterLab (`dist/lab.cjs`): the same chats, assistant, sharing and dashboards in both places.
+- MaQI: the chats a person had in JupyterLab are listed with the others; opening one copies it here, to read and go on with. The original file is not touched.
+- The suggestions and recent chats of an empty panel answer a click again (they did nothing since 1.5.0).
+- Conversations are never deleted by the extension any more (they were after 90 days).
+- Each model under its vendor's mark, the same as in JupyterLab, in the model menu too.
+- MaQI: budget, cost of a turn and model prices are in dollars, as Nebius bills them. The amounts were already dollars; only the € sign was wrong.
+
 ## 1.7.1 — 2026-12-23
 
 - MaQI: the status bar is refreshed every 30 seconds. It says when memory is borrowed, when an idle machine stops, and when a key is about to expire. JupyterLab's bar now shows the same.
