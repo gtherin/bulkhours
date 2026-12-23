@@ -18,7 +18,7 @@
   const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); else if (m.lab !== "context") waiting.push(m); };
   function connect() {
     ws = new WebSocket(new URL("socket", document.baseURI).href.replace(/^http/, "ws"));
-    ws.onopen = () => { const again = tries > 0; tries = 0; lost.hidden = true; lab.postMessage({ maqi: "ready" }, location.origin); const w = waiting; waiting = []; w.forEach(send); if (again) send({ type: "ready" }); };
+    ws.onopen = () => { const again = tries > 0; tries = 0; lost.hidden = true; lab.postMessage({ maqi: "ready" }, window.origin); const w = waiting; waiting = []; w.forEach(send); if (again) send({ type: "ready" }); };
     ws.onmessage = (ev) => heard(JSON.parse(ev.data));
     ws.onclose = () => { lost.hidden = tries < 1; setTimeout(connect, Math.min(15000, 500 * 2 ** tries++)); };
   }
@@ -144,16 +144,16 @@
   }
   const safe = (url) => { try { return ["http:", "https:"].includes(new URL(url).protocol); } catch { return false; } };
 
-  const ASKS = { pick, input, confirm, said, text: read, diff: read, reload: () => location.reload(), title: (m) => { title.textContent = title.title = m.title || ""; },
+  const ASKS = { pick, input, confirm, said, text: read, diff: read, reload: () => lab.postMessage({ maqi: "reload" }, window.origin), title: (m) => { title.textContent = title.title = m.title || ""; },
     link: (m) => { if (safe(m.url)) window.open(m.url, "_blank", "noopener"); } };
   function heard(m) {
-    if (!m.lab) return void window.dispatchEvent(new MessageEvent("message", { data: m, origin: location.origin }));
+    if (!m.lab) return void window.dispatchEvent(new MessageEvent("message", { data: m, origin: window.origin }));
     if (Object.hasOwn(ASKS, m.lab)) return ASKS[m.lab](m);
-    lab.postMessage({ maqi: m.lab, ...m }, location.origin);      // open, page, pageTitle, toPage, show
+    lab.postMessage({ maqi: m.lab, ...m }, window.origin);      // open, page, pageTitle, toPage, show
   }
   // What JupyterLab says: the file in front, a page's own click, a new theme.
   window.addEventListener("message", (ev) => {
-    if (ev.source !== lab || ev.origin !== location.origin || !ev.data?.maqi) return;
+    if (ev.source !== lab || ev.origin !== window.origin || !ev.data?.maqi) return;
     if (ev.data.maqi === "theme") return dress();
     if (["context", "fromPage", "pageClosed"].includes(ev.data.maqi)) send({ ...ev.data, lab: ev.data.maqi });
   });
