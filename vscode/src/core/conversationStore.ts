@@ -29,7 +29,7 @@
 // never synced. Pruned after a retention.
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import { inside } from "./workingFolder.ts";
 import { addUserPrompt, applyUpdate, type Entry, type Transcript } from "./transcript.ts";
@@ -59,7 +59,11 @@ export type Line =
   | { t: "title"; title: string }
   | { t: "name"; name: string }
   // The person gave the conversation another working folder.
-  | { t: "folder"; cwd: string };
+  | { t: "folder"; cwd: string }
+  // What follows was asked by this person, as turn n of a shared chat (together.ts).
+  | { t: "turn"; n: number; by: string }
+  // This record is a person's side of a chat shared with them to write in.
+  | { t: "shared"; file: string };
 
 // What the history shows of one conversation.
 // fresh: prepared with its first request, which no agent has run yet.
@@ -133,6 +137,10 @@ export class Conversation {
 
   named(name: string): void { this.write({ t: "name", name }); }
 
+  asked(n: number, by: string): void { this.write({ t: "turn", n, by }); }
+
+  append(lines: Line[]): void { lines.forEach((l) => this.write(l)); }
+
   private write(line: Line): void { appendFileSync(this.file, JSON.stringify(line) + "\n", { mode: 0o600 }); }
 }
 
@@ -187,16 +195,32 @@ export class ConversationStore {
     return file;
   }
 
-  // Someone else's conversation, gone on with here as this person's own: a new
-  // record, in this folder, with no agent session and no name of its own yet.
-  continued(file: string, title: string, own: Pick<Header, "cwd" | "school">): Opened | undefined {
+  // Someone else's conversation, gone on with here: a new record, in this
+  // folder, with no agent session and no name of its own yet. `more`: turns its
+  // file does not hold yet. `joined`: it stays one chat with theirs.
+  continued(file: string, title: string, own: Pick<Header, "cwd" | "school">, theirs: { owner: string; more: Line[]; joined?: boolean }): Opened | undefined {
     const from = this.read(file);
     if (!from) return undefined;
     const c = this.start({ ...own, agent: from.header.agent, model: from.header.model, session: "" });
     c.rename(title);
-    const kept = [...lines(file)].filter((l) => /^\{"t":"(prompt|update|stop)"/.test(l));
+    if (theirs.joined) c.append([{ t: "shared", file }]);
+    c.asked(0, theirs.owner);
+    const kept = [...lines(file)].filter((l) => /^\{"t":"(prompt|update|stop|turn)"/.test(l));
     if (kept.length) appendFileSync(c.file, kept.join("\n") + "\n");
+    c.append(theirs.more);
     return this.read(c.file);
+  }
+
+  // This person's side of a chat shared with them to write in, if they joined it.
+  joined(file: string): string | undefined {
+    return this.all().find((f) => { try { return dirname(this.sharedOf(f)) === dirname(file); } catch { return false; } });
+  }
+
+  // Said before anything else in the record, right after its name.
+  private sharedOf(file: string): string {
+    let n = 0;
+    for (const l of parsed(file)) { if (l.t === "shared") return l.file; if (++n > 3) break; }
+    return "";
   }
 
   // Every record of the state folder, oldest first (file names begin with
@@ -315,7 +339,8 @@ export class ConversationStore {
 
   // One conversation, as the panel showed it, with the agent session that
   // held it last (another may have taken over) and its title.
-  read(file: string): Opened | undefined {
+  // `more`: lines shown after the file's own.
+  read(file: string, more: Line[] = []): Opened | undefined {
     let header: Header | undefined;
     let transcript: Transcript = [];
     let title = "";
@@ -323,10 +348,8 @@ export class ConversationStore {
     let questions = 0;
     let pending = false;      // its last request has no answer and no end
     let started = false;      // an agent has answered something in it
-    for (const raw of lines(file)) {
-      if (!raw.trim()) continue;
-      let l: Line;
-      try { l = JSON.parse(raw); } catch { continue; }           // a torn last line is skipped
+    let turn = 0, by = "", shared = "";
+    for (const l of parsed(file, more)) {
       if (l.t === "header") {
         header = { agent: l.agent, session: l.session, model: l.model, school: l.school, cwd: l.cwd,
           ...(typeof l.name === "string" && l.name ? { name: slug(l.name) } : {}) };
@@ -336,15 +359,17 @@ export class ConversationStore {
       // An agent's session stays in its folder: the next one starts afresh.
       else if (l.t === "folder" && header) header = { ...header, cwd: l.cwd, session: "" };
       else if (l.t === "title") title = l.title;
+      else if (l.t === "turn") { turn = l.n; by = l.by; }
+      else if (l.t === "shared") shared = l.file;
       else if (l.t === "prompt") {
         const text = promptText(l.content);
         if (!questions++ && !title) title = firstLine(text);
-        transcript = addUserPrompt(transcript, text, promptImages(l.content));
+        transcript = addUserPrompt(transcript, text, promptImages(l.content), by);
         pending = true;
       } else if (l.t === "update") { transcript = applyUpdate(transcript, l.update); pending = false; started = true; }
       else if (l.t === "stop") { pending = false; started = true; }
     }
-    return header ? { header, transcript, title, name, questions, pending, started, conversation: new Conversation(file) } : undefined;
+    return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, conversation: new Conversation(file) } : undefined;
   }
 
   // The project's conversations that hold at least one question, newest first.
@@ -388,7 +413,29 @@ function* lines(file: string): Generator<string> {
 }
 
 export type Opened = { header: Header; transcript: Transcript; title: string; name: string; questions: number;
-  pending: boolean; started: boolean; conversation: Conversation };
+  pending: boolean; started: boolean; conversation: Conversation;
+  // A chat several write in: its last turn and who asked, and the shared file it follows.
+  turn: number; by: string; shared: string };
+
+function* parsed(file: string, more: Line[] = []): Generator<Line> {
+  for (const raw of lines(file)) {
+    if (!raw.trim()) continue;
+    let l: Line;
+    try { l = JSON.parse(raw); } catch { continue; }           // a torn last line is skipped
+    yield l;
+  }
+  yield* more;
+}
+
+// The turns a record holds, with what was said in each.
+export function turnLines(file: string): { n: number; by: string; lines: Line[] }[] {
+  const out: { n: number; by: string; lines: Line[] }[] = [];
+  for (const l of parsed(file)) {
+    if (l.t === "turn") out.push({ n: l.n, by: l.by, lines: [] });
+    else if (l.t === "prompt" || l.t === "update" || l.t === "stop") out.at(-1)?.lines.push(l);
+  }
+  return out.filter((t) => t.n > 0);
+}
 
 // A folder as the disk knows it (a link and its target are one project).
 function real(path: string): string {

@@ -16,6 +16,7 @@
   const ARROW = '<svg viewBox="0 0 16 16"><path d="M8 2.5 3 7.5l1.1 1.1L7.2 5.5V13.5h1.6V5.5l3.1 3.1L13 7.5z"/></svg>';
   const SQUARE = '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>';
   let busy = false;
+  let waiting = false;    // a colleague is asking in this shared chat
   compact.textContent = W.compact; compact.title = W.compactHint;
   clear.textContent = W.clear; clear.title = W.clearHint;
   budget.title = W.budgetTitle;
@@ -58,9 +59,14 @@
   // Only data:image URLs the extension built itself are ever drawn.
   const picture = (src) => /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(src) ? `<img src="${src}" alt="">` : "";
 
+  // Who asked, when it was not the person looking.
+  function asker(e, s) {
+    const by = e.by || (s.reading && s.reading.several ? s.reading.owner : "");
+    return by === s.me ? "" : by;
+  }
   function entry(e) {
     switch (e.kind) {
-      case "user": return `<div class="msg user">${(e.images || []).length ? `<div class="imgs">${e.images.map(picture).join("")}</div>` : ""}${inline(e.text)}</div>`;
+      case "user": return `<div class="msg user">${e.who ? `<div class="who">${esc(e.who)}</div>` : ""}${(e.images || []).length ? `<div class="imgs">${e.images.map(picture).join("")}</div>` : ""}${inline(e.text)}</div>`;
       case "agent": return `<div class="msg agent">${markdown(e.text)}</div>`;
       case "thought": return `<details class="thought"><summary>${esc(W.thinking)}</summary>${markdown(e.text)}</details>`;
       case "plan": return `<ol class="plan">${e.entries.map((p) => `<li class="${p.status}">${esc(p.content)}</li>`).join("")}</ol>`;
@@ -255,6 +261,7 @@
       + (s.folder.name && s.permissions ? `<button type="button" id="perm">${esc(permLabel(s.permissions))}</button>` : "")
       + (s.folder.name ? `<button type="button" id="owndash" title="${esc(W.dashboardOwnHint)}">${esc(W.dashboardOwn)}</button>` : "")
       + (s.sharedWith ? `<button type="button" id="shared" class="on" title="${esc(W.shareWithHint)}">${esc(cap(W.shareWith.replace("{people}", s.sharedWith)))}</button>` : "")
+      + (s.joined ? `<span id="joined" title="${esc(W.joinedInHint)}">${esc(W.joinedIn.replace("{owner}", s.joined))}</span>` : "")
       + (s.canSharePage ? `<button type="button" id="sharepage" title="${esc(W.sharePageHint)}">${esc(W.sharePage)}</button>` : "")
       + list.map((d, i) => `<span class="dash ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""}`
         + ` title="${esc(`${d.state === "running" || d.state === "page" ? W.dashboardOpen : W.dashboardStart}\n${d.file}`)}">`
@@ -334,7 +341,7 @@
     if (switched) { shownTab = s.tab; shown = s.transcript.length; }
     if (s.transcript.length < shown) shown = 0;
     log.innerHTML = s.transcript.length
-      ? s.transcript.map((e, i) => entry(e).replace(/^<(\w+) class="/, (m) => i >= shown ? `${m}enter ` : m)).join("")
+      ? s.transcript.map((e, i) => entry(e.kind === "user" ? { ...e, who: asker(e, s) } : e).replace(/^<(\w+) class="/, (m) => i >= shown ? `${m}enter ` : m)).join("")
       : `<div class="welcome"><h2>${esc(W.title)}</h2><p>${esc(W.emptyChat)}</p><div class="suggest">`
         + ["suggestExplain", "suggestBuild", "suggestFaster"].map((k) => `<button type="button">${esc(W[k])}</button>`).join("")
         + `</div>${recentList(s.recent || [])}</div>`;
@@ -346,8 +353,11 @@
     else if (s.pending) log.innerHTML += `<div class="pending"><p>${esc(W.pendingHint)}</p><button type="button" id="runpending">▶ ${esc(W.runPending)}</button></div>`;
     else if (s.busy) log.innerHTML += `<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
       + `<span class="name">${esc(label)}</span> <span class="verb">${esc(W.thinkingVerb)}</span><span class="activity"></span></div>`;
-    if (s.reading) log.innerHTML += `<div class="pending"><p>${esc((s.reading.ended ? W.readingEnded : W.readingOf).replace("{owner}", s.reading.owner))}</p>`
-      + (s.reading.ended ? "" : `<button type="button" id="readcopy">${esc(W.readingCopy)}</button><p class="after">${esc(W.readingHint)}</p>`) + `</div>`;
+    else if (s.asked) log.innerHTML += `${entry({ kind: "user", text: s.asked.text, who: s.asked.by })}<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
+      + `<span class="name">${esc(s.asked.by)}</span> <span class="verb">${esc(W.isAsking)}</span></div>`;
+    if (s.reading) log.innerHTML += `<div class="pending"><p>${esc((s.reading.ended ? W.readingEnded : s.reading.mayWrite ? W.readingMayWrite : W.readingOf).replace("{owner}", s.reading.owner))}</p>`
+      + (s.reading.ended ? "" : (s.reading.mayWrite ? `<button type="button" id="join">${esc(W.join)}</button> ` : "") + `<button type="button" id="readcopy"${s.reading.mayWrite ? ` class="second"` : ""}>${esc(W.readingCopy)}</button><p class="after">${esc(W.readingHint)}</p>`) + `</div>`;
+    if ($("join")) $("join").onclick = () => vscode.postMessage({ type: "joinShared" });
     if ($("readcopy")) $("readcopy").onclick = () => vscode.postMessage({ type: "continueShared" });
     if ($("runpending")) $("runpending").onclick = () => vscode.postMessage({ type: "runPending" });
     lastState = s;
@@ -355,9 +365,11 @@
     drawAsks(s.asks || []);
     if (atBottom || (s.asks || []).length || switched) log.scrollTop = log.scrollHeight;
     busy = s.busy;
+    waiting = Boolean(s.asked) && !busy;
+    go.disabled = waiting;
     go.classList.toggle("stop", busy);
     go.innerHTML = busy ? SQUARE : ARROW;
-    go.title = busy ? W.stop : W.send;
+    go.title = busy ? W.stop : waiting ? W.waitTurn.replace("{who}", s.asked.by) : W.send;
     go.setAttribute("aria-label", go.title);
     linkFiles();
     model.innerHTML = menu(s);
@@ -437,7 +449,7 @@
   input.addEventListener("input", grow);
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    if (busy || !input.value.trim()) return;     // Enter mid-turn keeps the text
+    if (busy || waiting || !input.value.trim()) return;     // Enter mid-turn keeps the text
     vscode.postMessage({ type: "send", text: input.value, images: pasted });
     input.value = "";
     grow();
