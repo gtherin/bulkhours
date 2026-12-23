@@ -59,11 +59,13 @@
   const { people, face, picture, PENCIL, EYE } = globalThis.bhPeople;
 
   // Over a question: who asked, and when. Over what answers it: which model
-  // (its own mark: a square, people are round), and when it had finished.
-  const MARKS = [["deepseek", "D", "#4d6bfe"], ["kimi", "K", "#6b4fd8"], ["glm", "G", "#0f8f86"], ["claude", "C", "#c4623f"], ["qwen", "Q", "#8a3ffc"], ["mistral", "M", "#d9480f"], ["gemini", "G", "#1a73e8"], ["gpt", "O", "#3f3f46"]];
+  // (its vendor's mark), and when it had finished.
+  // The vendors' marks, the same in JupyterLab (maqi-lab assets/avatars).
+  const MARKS = [["deepseek", "DS", "#4d6bfe"], ["kimi", "K", "#16161f"], ["glm", "GLM", "#3b5bdb"], ["nemotron", "NV", "#76b900"], ["claude", "C", "#c4623f"], ["qwen", "Q", "#8a3ffc"], ["mistral", "M", "#d9480f"], ["gemini", "G", "#1a73e8"], ["gpt", "O", "#3f3f46"]];
+  // An SVG: the page's CSP forbids style attributes, not a drawing's colours.
   function mark(label) {
-    const [, letter, colour] = MARKS.find(([k]) => label.toLowerCase().includes(k)) || ["", label.slice(0, 1).toUpperCase() || "?", "#5f6b7a"];
-    return `<b class="model" style="background:${colour}" aria-hidden="true">${esc(letter)}</b>`;
+    const [, letters, colour] = MARKS.find(([k]) => label.toLowerCase().includes(k)) || ["", label.slice(0, 1).toUpperCase() || "?", "#5f6b7a"];
+    return `<svg class="model" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="${colour}"/><text x="32" y="33" fill="#fff" font-size="${[0, 32, 26, 19][letters.length]}" font-weight="700" text-anchor="middle" dominant-baseline="central">${esc(letters)}</text></svg>`;
   }
   function clock(at) {
     if (!at) return "";
@@ -394,9 +396,7 @@
       ? entries(s.transcript, s, (i) => i >= shown)
       : `<div class="welcome"><h2>${esc(W.title)}</h2><p>${esc(W.emptyChat)}</p><div class="suggest">`
         + ["suggestGraphs", "suggestExplain", "suggestBuild", "suggestFaster"].map((k) => `<button type="button">${esc(W[k])}</button>`).join("")
-        + `</div>${recentList(s.recent || [])}</div>`;
-    log.querySelectorAll(".suggest button").forEach((b) => b.onclick = () => { input.value = b.textContent; grow(); input.focus(); });
-    log.querySelectorAll(".recent button").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openConversation", file: b.dataset.file }));
+        + `</div>${s.jupyter ? `<button type="button" class="bring">${esc(W.bringJupyter.replace("{n}", s.jupyter))}</button>` : ""}${recentList(s.recent || [])}</div>`;
     shown = s.transcript.length;
     const writer = s.agentId ? s.agent : label(s.model, s);
     if (s.starting) log.innerHTML += `<div class="notice">${esc(W.startingAgent)}</div>`;
@@ -410,6 +410,10 @@
     // Asked meanwhile: each goes when its turn comes.
     log.innerHTML += (s.theirWaiting || []).concat(s.waiting || []).map((w) => `${asker(w, s)}<div class="msg user waits"><span>${esc(w.text)}</span>${w.images ? `<i>${esc(W.waitingImages.replace("{n}", w.images))}</i>` : ""}${s.busy && w.id ? `<button type="button" data-hurry="${w.id}" title="${esc(W.waitingHurry)}" aria-label="${esc(W.waitingHurry)}">${ARROW}</button>` : ""}${w.id ? `<button type="button" data-drop="${w.id}" title="${esc(W.waitingDrop)}" aria-label="${esc(W.waitingDrop)}">×</button>` : ""}</div>`).join("")
       + (s.held && (s.waiting || []).length ? `<button type="button" class="link sendnow" id="sendnow">${esc(W.waitingSend)}</button>` : "");
+    // Wired last: every `innerHTML +=` above draws the whole log again.
+    log.querySelector(".bring")?.addEventListener("click", () => vscode.postMessage({ type: "bringJupyter" }));
+    log.querySelectorAll(".suggest button").forEach((b) => b.onclick = () => { input.value = b.textContent; grow(); input.focus(); });
+    log.querySelectorAll(".recent button").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openConversation", file: b.dataset.file }));
     log.querySelectorAll("[data-drop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dropWaiting", id: Number(b.dataset.drop) }));
     log.querySelectorAll("[data-hurry]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "sendWaiting", id: Number(b.dataset.hurry) }));
     if ($("sendnow")) $("sendnow").onclick = () => vscode.postMessage({ type: "sendWaiting" });
@@ -428,6 +432,7 @@
     go.setAttribute("aria-label", go.title);
     linkFiles();
     model.innerHTML = menu(s);
+    drawPicker();
     model.title = s.agentId ? s.agent : W.model;
     meters(s);
   }
@@ -522,6 +527,42 @@
   });
   // One round button: send, or stop while the agent works.
   go.addEventListener("click", (ev) => { if (busy) { ev.preventDefault(); vscode.postMessage({ type: "cancel" }); } });
+  // The menu drawn here, each model under its mark: a browser's own menu shows
+  // text only. The <select> stays the one that knows the choice.
+  const picker = document.createElement("button"), choices = document.createElement("div");
+  picker.type = "button"; picker.className = "pill picker"; picker.setAttribute("aria-haspopup", "listbox");
+  choices.id = "choices"; choices.hidden = true; choices.setAttribute("role", "listbox");
+  model.hidden = true; model.after(picker); form.append(choices);
+  function drawPicker() {
+    const on = model.selectedOptions[0], text = on ? on.textContent : "";
+    picker.hidden = !on; picker.title = model.title; picker.disabled = model.disabled;
+    picker.innerHTML = `${mark(text)}<span>${esc(text)}</span>`;
+    picker.setAttribute("aria-label", `${W.model}: ${text}`);
+    if (choices.hidden) return;
+    const at = [...choices.querySelectorAll("button")].indexOf(document.activeElement);
+    drawChoices(); if (at >= 0) choices.querySelectorAll("button")[at]?.focus();
+  }
+  function drawChoices() {
+    choices.innerHTML = [...model.children].map((g) => `<div class="part">${esc(g.label)}</div>` + [...g.children].map((o) =>
+      `<button type="button" role="option" aria-selected="${o.selected}" data-value="${esc(o.value)}">${mark(o.textContent)}<span>${esc(o.textContent)}</span></button>`).join("")).join("");
+  }
+  const openChoices = (open) => {
+    choices.hidden = !open; picker.setAttribute("aria-expanded", String(open));
+    if (open) { drawChoices(); (choices.querySelector("[aria-selected=true]") || choices.querySelector("button"))?.focus(); }
+  };
+  picker.onclick = (ev) => { ev.stopPropagation(); openChoices(choices.hidden); };
+  choices.onclick = (ev) => {
+    const b = ev.target.closest("button");
+    if (!b) return;
+    openChoices(false); picker.focus();
+    if (b.dataset.value !== model.value) { model.value = b.dataset.value; model.onchange(); drawPicker(); }
+  };
+  choices.onkeydown = (ev) => {
+    const all = [...choices.querySelectorAll("button")], step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (step) { ev.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); }
+    if (ev.key === "Escape") { openChoices(false); picker.focus(); }
+  };
+  document.addEventListener("click", (ev) => { if (!choices.contains(ev.target)) openChoices(false); });
   model.onchange = () => {
     const [kind, id] = [model.value.slice(0, 1), model.value.slice(2)];
     vscode.postMessage(kind === "a" ? { type: "choose", agent: id } : { type: "choose", agent: "", model: id });

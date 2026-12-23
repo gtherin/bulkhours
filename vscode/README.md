@@ -110,7 +110,7 @@ sign them out (ADR-0223).
 
 Each conversation is recorded by the extension, whatever agent answered, in
 ACP's shape under `$XDG_STATE_HOME/gateka/conversations/` (files readable by
-their owner only, never in the project, pruned after 90 days; ADR-0223). The
+their owner only, never in the project; never deleted by the extension; ADR-0223). The
 panel shows the project's last conversation again after a reload; the same
 agent resumes its own session when it can, another agent is handed the
 conversation so far.

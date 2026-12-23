@@ -72,7 +72,7 @@
           "out": 10.0
         }
       },
-      "currency": "EUR",
+      "currency": "USD",
       "agent": {
         "id": "maqi",
         "label": "MaQI Agent (dsh)",

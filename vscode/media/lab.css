@@ -1,0 +1,36 @@
+/* What VS Code draws around the chat panel, when JupyterLab shows it
+ * (media/lab.js). The panel's own rules hold: quiet, one main button. */
+body { background: var(--vscode-sideBar-background); }
+header.lab { position: relative; flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 2px 6px 0 12px; }
+header.lab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .95em; }
+header.lab button.icon { width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+header.lab button.icon:hover, header.lab button.icon[aria-expanded="true"] { color: var(--vscode-foreground); background: var(--surface); }
+.ic { display: inline-grid; flex: none; } .ic svg { width: 16px; height: 16px; fill: currentColor; }
+.menu { position: absolute; top: 100%; right: 6px; z-index: 40; min-width: 190px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
+.menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: var(--vscode-foreground); font: inherit; text-align: left; cursor: pointer; }
+.menu button:hover, .menu button:focus-visible { background: var(--tint); }
+.menu .version { margin-top: 4px; padding: 6px 10px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88em; }
+.lost { flex: none; margin: 4px 12px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); }
+.over { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 40px 10px 10px; background: rgb(0 0 0 / .25); }
+.box { width: min(560px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--vscode-sideBar-background); box-shadow: 0 8px 28px rgb(0 0 0 / .3); }
+.box .heading { font-weight: 600; overflow-wrap: anywhere; }
+.box .body { overflow: auto; white-space: pre-line; color: var(--muted); }
+.box > input { width: 100%; padding: 7px 9px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--radius-sm); background: var(--vscode-input-background); color: var(--vscode-input-foreground); font: inherit; }
+.box > input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.list { overflow: auto; margin: 0 -6px; }
+.list .part { padding: 8px 8px 3px; color: var(--muted); font-size: .85em; }
+.list .item { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.list .item:hover { background: var(--surface); } .list .item.on { background: var(--tint); }
+.list .item input { margin: 2px 0 0; accent-color: var(--accent); }
+.list .text { min-width: 0; flex: 1; }
+.list .first { display: flex; align-items: baseline; gap: 6px; } .list .first .ic { align-self: center; color: var(--muted); }
+.list .label { overflow-wrap: anywhere; } .list .about { flex: 1; min-width: 0; color: var(--muted); font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .detail { color: var(--muted); font-size: .88em; }
+.foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.foot button { padding: 6px 14px; border: 0; border-radius: var(--radius-sm); font: inherit; cursor: pointer; }
+.foot .main { background: var(--accent); color: #fff; } .foot .plain { background: var(--surface); color: var(--vscode-foreground); }
+.foot button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.read pre { flex: 1; margin: 0; overflow: auto; font: var(--vscode-editor-font-size) var(--vscode-editor-font-family); white-space: pre; }
+.read .del { color: var(--vscode-gitDecoration-deletedResourceForeground); } .read .add { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.said { position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 60; padding: 9px 12px; border-radius: var(--radius-sm); border-left: 3px solid var(--accent); background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px rgb(0 0 0 / .25); cursor: pointer; }
+.said.warn { border-left-color: var(--vscode-editorWarning-foreground); }

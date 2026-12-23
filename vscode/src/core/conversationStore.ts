@@ -28,7 +28,7 @@
 // holds many students), never in the project (it may be shared or in git),
 // never synced. Pruned after a retention.
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import { inside } from "./workingFolder.ts";
@@ -414,20 +414,6 @@ export class ConversationStore {
       return o && o.questions ? { file, title: o.title, name: o.name, fresh: o.pending && !o.started, updated: statSync(file).mtimeMs, agent: o.header.agent,
         model: o.header.model, questions: o.questions, cwd: o.header.cwd } : undefined;
     }).filter((x): x is Summary => Boolean(x)).sort((a, b) => b.updated - a.updated || (a.file < b.file ? 1 : -1));
-  }
-
-  // Conversations not touched for `days` are deleted. Returns how many.
-  prune(days: number, now = Date.now()): number {
-    const base = join(this.root, "conversations");
-    if (!existsSync(base)) return 0;
-    let gone = 0;
-    for (const d of readdirSync(base)) {
-      for (const f of readdirSync(join(base, d))) {
-        const p = join(base, d, f);
-        if (now - statSync(p).mtimeMs > days * 86_400_000) { unlinkSync(p); gone++; }
-      }
-    }
-    return gone;
   }
 }
 

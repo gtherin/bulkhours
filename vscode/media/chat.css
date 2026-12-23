@@ -110,9 +110,9 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 .head { display: flex; align-items: center; gap: 6px; margin-bottom: -7px; font-size: .85em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .head.by { align-self: flex-end; }
 .head .name { font-weight: 600; color: var(--vscode-foreground); }
-.head .face img, .head .face b, .head .model { box-sizing: border-box; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 10px; font-weight: 600; }
+.head .face img, .head .face b { box-sizing: border-box; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 10px; font-weight: 600; }
 .head .face b { border: 1px solid var(--accent); color: var(--vscode-foreground); background: var(--surface); }
-.head .model { border-radius: 5px; color: #fff; }
+svg.model { flex: none; width: 20px; height: 20px; font-family: Inter, system-ui, 'Segoe UI', sans-serif; letter-spacing: -1.2px; }
 .msg { line-height: 1.55; overflow-wrap: anywhere; }
 .msg p { margin: 0 0 8px; }
 .msg p:last-child { margin-bottom: 0; }
@@ -165,11 +165,13 @@ a { color: var(--vscode-textLink-foreground); }
 .suggest button { max-width: 100%; color: var(--vscode-foreground); background: var(--surface); border: 1px solid var(--line);
   border-radius: 999px; padding: 5px 12px; font-size: .92em; cursor: pointer; }
 .recent { margin: 22px auto 0; max-width: 30em; text-align: left; }
+.bring { display: block; margin: 18px auto 0; padding: 7px 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 999px; background: var(--tint); color: var(--vscode-foreground); font: inherit; font-size: .92em; cursor: pointer; }
+.bring:hover { border-color: var(--accent); }
 .recent h3 { margin: 0 0 6px; font-size: .78em; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-.recent button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; cursor: pointer;
+.recent button { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; width: 100%; text-align: left; cursor: pointer;
   background: transparent; color: var(--vscode-foreground); border: 0; border-radius: var(--radius-sm); padding: 6px 8px; font: inherit; }
 .recent button:hover { background: var(--tint); }
-.recent .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.recent .t { flex: 1 1 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .recent .m { flex: none; color: var(--muted); font-size: .85em; font-variant-numeric: tabular-nums; }
 .suggest button:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 
@@ -186,7 +188,7 @@ a { color: var(--vscode-textLink-foreground); }
 .enter { animation: rise .28s var(--ease); }
 
 /* -- the composer ------------------------------------------------------------ */
-#ask { position: relative; margin: 4px 10px 6px; border-radius: var(--radius); overflow: hidden;
+#ask { position: relative; margin: 4px 10px 6px; border-radius: var(--radius);
   background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line));
   transition: border-color .16s ease, box-shadow .2s ease; }
 #ask:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, transparent);
@@ -283,3 +285,14 @@ select.pill { max-width: 70%; }
 .msg del { opacity: .7; }
 .from { display: inline-flex; align-items: center; gap: 6px; }
 .from img, .from b { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: .7em; background: var(--surface); }
+
+/* -- the models, each under its vendor's mark ---- */
+.picker { display: inline-flex; align-items: center; gap: 6px; max-width: 70%; cursor: pointer; }
+.picker > span { overflow: hidden; text-overflow: ellipsis; }
+.picker svg.model { width: 18px; height: 18px; }
+#choices { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; max-height: 50vh; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+#choices .part { padding: 6px 8px 3px; color: var(--muted); font-size: .82em; }
+#choices button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--vscode-foreground); font: inherit; font-size: .92em; text-align: left; cursor: pointer; }
+#choices button:hover, #choices button:focus-visible { background: var(--surface); }
+#choices button[aria-selected="true"] { background: var(--tint); font-weight: 600; }

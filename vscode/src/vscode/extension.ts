@@ -88,9 +88,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
 // + and All chats: a new chat, or one to go on with: those open in a tab, the
 // archived ones (every other chat, whatever its folder), newest first, then those colleagues share, each with whose it is (owner, 2026-12-23). With no
 // other chat there is nothing to choose.
-export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | "openShared">, lang: Lang = "en"): Promise<void> {
-  const { mine, theirs } = chat.chats();
-  if (!mine.length && !theirs.length) return chat.newChat();
+export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | "openShared" | "jupyter" | "openJupyter" | "bringJupyter">, lang: Lang = "en"): Promise<void> {
+  const { mine, theirs } = chat.chats(), before = chat.jupyter();
+  if (!mine.length && !theirs.length && !before.length) return chat.newChat();
   const when = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
   const part = (label: string, items: Entry[]): Entry[] => (items.length ? [{ label, kind: vscode.QuickPickItemKind.Separator }, ...items] : []);
   type Entry = vscode.QuickPickItem & { go?: () => unknown };
@@ -101,6 +101,8 @@ export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | 
       detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, go: () => chat.open(c.file) })))),
     ...part(t(lang, "sharedTitle"), theirs.map((c) => ({ label: `$(account) ${c.name}`, description: c.owner,
       detail: t(lang, c.writes ? "chatsWrite" : "chatsRead"), go: () => chat.openShared(c.file) }))),
+    ...part(t(lang, "chatsJupyter"), [...(before.length > 1 ? [{ label: `$(add) ${t(lang, "bringJupyter", { n: before.length })}`, go: () => chat.bringJupyter() }] : []), ...before.map((c) => ({ label: `$(comment-discussion) ${c.title}`, description: basename(c.path),
+      detail: t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions }), go: () => chat.openJupyter(c) }))]),
   ], { placeHolder: t(lang, "historyPlaceholder"), matchOnDescription: true });
   await pick?.go?.();
 }

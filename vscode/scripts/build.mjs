@@ -20,6 +20,14 @@ export async function buildFor(id) {
     outfile: new URL("../dist/keeper.cjs", import.meta.url).pathname,
     bundle: true, platform: "node", format: "cjs", target: "node20", logLevel: "warning",
   });
+  // The same chat inside JupyterLab, for a platform with its own connection.
+  if (school.connection) await build({
+    entryPoints: [new URL("../src/lab/main.ts", import.meta.url).pathname],
+    outfile: new URL("../dist/lab.cjs", import.meta.url).pathname,
+    bundle: true, platform: "node", format: "cjs", target: "node20", logLevel: "warning",
+    alias: { vscode: new URL("../src/lab/vscode.ts", import.meta.url).pathname },
+    define: { __SCHOOL__: JSON.stringify(school) },
+  });
   return school;
 }
 

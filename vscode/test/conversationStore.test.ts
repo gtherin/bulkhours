@@ -100,17 +100,6 @@ test("a turn cut short still keeps what was said", () => {
   assert.deepEqual(said(new ConversationStore(r).latest("/work/cuda")!.transcript), [{ kind: "user", text: "go", model: "fast" }, { kind: "agent", text: "half" }]);
 });
 
-test("conversations older than the retention are pruned, recent ones kept", () => {
-  const r = root();
-  const store = new ConversationStore(r);
-  const old = store.start({ ...header, session: "s-old" }); old.end("end_turn");
-  const fresh = store.start(header); fresh.end("end_turn");
-  const past = Date.now() / 1000 - 100 * 86400;
-  utimesSync(old.file, past, past);
-  assert.equal(store.prune(90), 1);
-  assert.deepEqual([existsSync(old.file), existsSync(fresh.file)], [false, true]);
-});
-
 test("another agent gets the conversation so far, condensed, recent turns first to keep", () => {
   const t = [{ kind: "user", text: "q1" }, { kind: "agent", text: "a1" }, { kind: "user", text: "q2" }, { kind: "agent", text: "a2" }] as any;
   assert.equal(condensed(t, 10_000), "Student: q1\n\nAssistant: a1\n\nStudent: q2\n\nAssistant: a2");
@@ -241,9 +230,6 @@ test("a session's status is written in its run directory, whole or not at all; p
   assert.deepEqual(ls(dir), ["session.json"]);
   assert.equal(JSON.parse(readFileSync(join(dir, "session.json"), "utf8")).state, "working");
   assert.equal(statSync(dir).mode & 0o777, 0o700);
-  utimesSync(c.file, new Date(0), new Date(0));
-  assert.equal(store.prune(90), 1);
-  assert.equal(existsSync(join(dir, "session.json")), true);
 });
 
 test("a session's pages are the html files of its renders folder, newest first", () => {
