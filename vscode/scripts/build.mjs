@@ -14,6 +14,12 @@ export async function buildFor(id) {
     external: ["vscode"], sourcemap: true, logLevel: "warning",
     define: { __SCHOOL__: JSON.stringify(school) },
   });
+  // The assistant that outlives its window: a program of its own.
+  await build({
+    entryPoints: [new URL("../src/core/keeperMain.ts", import.meta.url).pathname],
+    outfile: new URL("../dist/keeper.cjs", import.meta.url).pathname,
+    bundle: true, platform: "node", format: "cjs", target: "node20", logLevel: "warning",
+  });
   return school;
 }
 

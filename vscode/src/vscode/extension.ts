@@ -97,7 +97,7 @@ export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | 
   const pick = await vscode.window.showQuickPick<Entry>([
     { label: `$(add) ${t(lang, "newTab")}`, go: () => chat.newChat() },
     ...[true, false].flatMap((open) => part(t(lang, open ? "chatsOpen" : "chatsArchived"), mine.filter((c) => c.open === open).map((c) => ({ label: `$(${open ? "comment-discussion" : "archive"}) ${c.title}`,
-      description: [basename(c.cwd), c.people && t(lang, "shareWith", { people: c.people })].filter(Boolean).join(" · "),
+      description: [c.answering && t(lang, "chatsAnswering"), basename(c.cwd), c.people && t(lang, "shareWith", { people: c.people })].filter(Boolean).join(" · "),
       detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, go: () => chat.open(c.file) })))),
     ...part(t(lang, "sharedTitle"), theirs.map((c) => ({ label: `$(account) ${c.name}`, description: c.owner,
       detail: t(lang, c.writes ? "chatsWrite" : "chatsRead"), go: () => chat.openShared(c.file) }))),

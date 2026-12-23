@@ -6,7 +6,7 @@ import { chooseAgent, chooseModel } from "../core/choices.ts";
 import { MESSAGES, sayError, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import type { School } from "../core/school.ts";
-import { ConversationStore, stateRoot, otherRoots, type Opened, type Page, type Summary } from "../core/conversationStore.ts";
+import { answeredIn, ConversationStore, stateRoot, otherRoots, type Opened, type Page, type Summary } from "../core/conversationStore.ts";
 import { homedir } from "node:os";
 import type { KeySource } from "./credentials.ts";
 import { starterOf, Tab, type Pasted, type TabHost } from "./tab.ts";
@@ -16,12 +16,13 @@ import type { PageState } from "../core/render.ts";
 import { showLink, showPage, tellPages, type PageSharing } from "./renderEditor.ts";
 import { userInfo } from "node:os";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { keeperOf, type Keep } from "../core/keptSession.ts";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Dashboards, dashboardsIn, freePort, hasOwn, ownPage, type Dashboard } from "../core/dashboards.ts";
 import { accounts, DASHBOARD, groupsOf, hubOf, keyOf, loginOf, oldShares, refresh, share, sharesIn, unshare, withoutKeys, type Group, type Hub, type Item, type Me, type Share } from "../core/sharing.ts";
 import { addNotice, plain } from "../core/transcript.ts";
-import { askingNow, waitingIn, entriesOf, mayWrite, sameShare, since, takeIn, turnsOf } from "../core/together.ts";
+import { askingNow, waitingIn, entriesOf, mayWrite, pulse, sameShare, since, takeIn, togetherIn, turnsOf } from "../core/together.ts";
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
 
 type FromPanel =
@@ -51,6 +52,7 @@ const KEEP_DAYS = 90;
 // The open tabs of a project, as conversation records, back after a reload:
 // pointers only, the record stays the one source (ADR-0223).
 const OPEN_TABS = "bulkhours.tabs";
+const KEEPER = "bulkhours.keeper";
 // The working folder last chosen in this window; none: the folder VS Code has open.
 const WORKING_FOLDER = "bulkhours.workingFolder";
 // Agents working at once: each is a process (265 MB for dsh, measured
@@ -63,6 +65,8 @@ const RECENT = 200;
 const SHARED_MS = 10_000;
 // A shared chat being read is looked at again this often.
 const FOLLOW_MS = 5_000;
+// Whether something was said there is looked at more often: it costs a listing.
+const LOOK_MS = 700;
 // What the panel may ask while a colleague's chat is shown: nothing that acts in it.
 const NOT_LOCKED = new Set<FromPanel["type"]>(["folder", "permissions", "dashboard"]);
 const WHILE_READING = new Set<FromPanel["type"]>(["ready", "tab", "closeTab", "newChat", "openShared", "continueShared", "joinShared", "openFile", "openConversation", "signIn", "signInCode"]);
@@ -133,7 +137,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     clearInterval(this.readingTimer);
     this.dashboards.dispose();
     this.sides.dispose();
-    this.tabs.forEach((t) => t.dispose());
+    this.tabs.forEach((t) => t.leave());
   }
 
   // + : a new conversation in a new tab (an empty tab is reused).
@@ -201,9 +205,14 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       this.showTitle(this.active.title);
       this.saveTabs();
       this.follow();
+      this.tabs.forEach((x) => this.rejoin(x));
     } catch (e) {
       this.log.append(`conversation record unreadable: ${(e as Error).message}\n`);
     }
+  }
+
+  private rejoin(tab: Tab): void {
+    tab.rejoin().catch((e) => { tab.failed((e as Error).message); void this.render(); });
   }
 
   // A tab saved before the reload whose record is gone is dropped, and said.
@@ -227,11 +236,11 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   // What + offers: this person's chats and who is in them, then those shared
   // with them. One they already write in is listed once, as its owner's.
-  chats(): { mine: (Summary & { people: string; open: boolean })[]; theirs: { name: string; owner: string; file: string; writes: boolean }[] } {
+  chats(): { mine: (Summary & { people: string; open: boolean; answering: boolean })[]; theirs: { name: string; owner: string; file: string; writes: boolean }[] } {
     const { shares } = this.sharedNow(true), theirs = shares.filter((s) => !s.mine);
     const joined = new Set(theirs.map((s) => this.store.joined(s.file)));
     return {
-      mine: this.conversations().filter((c) => !joined.has(c.file)).map((c) => ({ ...c, open: this.tabs.some((x) => x.conversation?.file === c.file),
+      mine: this.conversations().filter((c) => !joined.has(c.file)).map((c) => ({ ...c, answering: Boolean(keeperOf(join(this.stateDir, "kept"), c.file)) && !answeredIn(c.file), open: this.tabs.some((x) => x.conversation?.file === c.file),
         people: shares.filter((s) => s.mine && s.source === realPlace(c.file)).map((s) => this.namesOf(s.people, s.writers)).join(", ") })),
       theirs: theirs.map((s) => ({ name: s.name, owner: s.owner, file: s.file, writes: mayWrite(s, this.me.username) })),
     };
@@ -448,8 +457,16 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   private stampOf(s: Share): string { return JSON.stringify([statSync(s.file).mtimeMs, mayWrite(s, this.me.username), turnsOf(s, this.etc).map((x) => [x.n, x.ended, JSON.stringify(x.lines).length])]); }
 
   // Looked at every few seconds while a shared chat is open.
+  private pulses = "";
+  private looked = 0;
   private watch(): void {
-    this.readingTimer ??= setInterval(() => this.follow(), FOLLOW_MS);
+    this.readingTimer ??= setInterval(() => {
+      const now = this.sharedNow().shares.filter((s) => this.tabs.some((x) => (x.reading ? sameShare(x.reading.file, s.file) : this.together(x) === s))).map(pulse).join();
+      if (now === this.pulses && Date.now() - this.looked < FOLLOW_MS) return;
+      this.pulses = now;
+      this.looked = Date.now();
+      this.follow();
+    }, LOOK_MS);
     this.readingTimer.unref?.();
   }
 
@@ -479,7 +496,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       let changed = s ? tab.catchUp(s) : false;
       if (s && tab.catchUpPage(s)) changed = true;
       if (!s && tab.wasTogether) {
-        tab.leave();
+        tab.leaveShared();
         changed = true;
       }
       const now = s && !tab.busy ? askingNow(s, this.etc) : undefined;
@@ -501,8 +518,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   together(tab: Tab): Share | undefined {
     const file = tab.conversation && !tab.reading ? tab.conversation.file : "";
     if (!file) return undefined;
-    return this.sharedNow().shares.find((s) => s.writers.length > 0
-      && (s.mine ? s.source === realPlace(file) : tab.shared !== "" && sameShare(s.file, tab.shared) && mayWrite(s, this.me.username)));
+    return togetherIn(this.sharedNow().shares, file, tab.shared, this.me);
   }
 
   // A colleague's folder, only if it is theirs or the team's: one of this
@@ -658,6 +674,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       if (uri && tooWide(uri.fsPath, homedir())) void vscode.window.showWarningMessage(t(this.lang, "folderTooWide"));
       else if (uri) p.grants.push({ kind: "folder", of: realPlace(uri.fsPath) });
     }
+    tab.tellRules();
     await this.render();
   }
 
@@ -693,6 +710,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     const tab = this.active.empty && !this.active.busy ? this.active : this.addTab();
     tab.take(o);
     this.show(tab);
+    this.rejoin(tab);
   }
 
   async rename(title: string, tab = this.active): Promise<void> {
@@ -902,6 +920,19 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   askId(): number { return this.nextAsk++; }
 
+  // On Linux only: a hub's window comes and goes, its server stays. The secret
+  // is the editor's: no command of the assistant's can read it.
+  private kept: Promise<Keep | undefined> | undefined;
+  keep(): Promise<Keep | undefined> {
+    return this.kept ??= (async () => {
+      const program = join(this.ctx.extensionPath, "dist", "keeper.cjs"), { secrets } = this.ctx;
+      if (process.platform !== "linux" || !secrets || !existsSync(program)) return undefined;
+      let token = await secrets.get(KEEPER);
+      if (!token) await secrets.store(KEEPER, token = randomBytes(32).toString("hex"));
+      return { command: process.execPath, args: [program], dir: join(this.stateDir, "kept"), token };
+    })().catch((e) => { this.log.append(`the assistant stops with this window: ${(e as Error).message}\n`); return undefined; });
+  }
+
   // Each session's status for monitoring pages, in its run directory: written
   // when a turn starts or ends (state, title, questions change) and each
   // minute while it works - not at every tool. Never fails the panel, never
@@ -1020,7 +1051,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       recent: tab.empty ? this.recent() : [],
       canShareChat: this.sharedNow().groups.length > 0 && Boolean(tab.conversation) && !tab.shared,
       sharedWith: this.chatSharedWith(tab), reading: tab.reading ? { owner: tab.reading.owner, ended: tab.reading.ended, mayWrite: tab.reading.mayWrite, several: tab.reading.several } : null,
-      me: this.me.username, faces: this.facesIn(tab), asked: tab.asked ?? null, theirs: Boolean(this.theirsIn(tab)),
+      me: this.me.username, faces: this.facesIn(tab), asked: tab.asked ?? (tab.elsewhere ? { by: this.me.username, entries: [] } : null), theirs: Boolean(this.theirsIn(tab)),
       shared: this.sharedNow().shares.filter((s) => !s.mine && s !== this.theirsIn(tab)).map(({ name, owner, file }) => ({ name, owner, file, avatar: this.pictureOf(owner) })),
       hasDashboard: this.boardShown(tab),
       pending: Boolean(tab.pending) && !tab.busy,

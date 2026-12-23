@@ -6,3 +6,11 @@
   config:
     provider: maqi
     model: !!js process.env.BULKHOURS_MODEL ?? 'fast'
+# The conversation's own run directory (its scripts) and its dashboard's folder,
+# when they are outside the working folder: writable like it, once a call asks
+# for workspace-write. Nothing more, and nothing in read-only.
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'read-only'
+    workspaceRoot: !!js process.cwd()
+    additionalWritableRoots: !!js JSON.parse(process.env.BULKHOURS_WRITABLE ?? '[]')

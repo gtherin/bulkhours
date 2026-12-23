@@ -433,6 +433,20 @@ export class ConversationStore {
 
 // A file's lines, read a chunk at a time: a record past Node's longest string
 // (512 MB) still reads back.
+// Whether the record's last question has its end.
+export function answeredIn(file: string): boolean {
+  let ended = true;
+  for (const l of lines(file)) if (l.startsWith('{"t":"prompt"')) ended = false; else if (l.startsWith('{"t":"stop"')) ended = true;
+  return ended;
+}
+
+// The question a record ends with.
+export function lastAsked(file: string): Line | undefined {
+  let last = "";
+  for (const l of lines(file)) if (l.startsWith('{"t":"prompt"')) last = l;
+  return last ? JSON.parse(last) : undefined;
+}
+
 function* lines(file: string): Generator<string> {
   const fd = openSync(file, "r");
   const buf = Buffer.alloc(1 << 20);

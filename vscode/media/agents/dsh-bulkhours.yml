@@ -72,3 +72,11 @@
 - id: system-prompt
   config:
     personaPrefix: !!js "`You are the ${process.env.BULKHOURS_BRAND ?? 'BulkHours'} coding assistant, powered by the {{model}} model, helping its user in their own project in VS Code. Explain what you change and why, in the user's language, so they learn from it. Never write credentials into a file.`"
+# The conversation's own run directory (its scripts) and its dashboard's folder,
+# when they are outside the working folder: writable like it, once a call asks
+# for workspace-write. Nothing more, and nothing in read-only.
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'read-only'
+    workspaceRoot: !!js process.cwd()
+    additionalWritableRoots: !!js JSON.parse(process.env.BULKHOURS_WRITABLE ?? '[]')
