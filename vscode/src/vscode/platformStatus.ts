@@ -1,11 +1,11 @@
-// The platform's status bar items (MaQI: RAM, CPU, Wasabi rights, idle,
-// egress), refreshed every minute while the window is open. The command is
+// The platform's status bar items (MaQI: RAM, CPU, Wasabi rights, the machine,
+// data out), refreshed every 30 s while the window is open. The command is
 // the variant's (connection.status); a failure hides the items, never an error.
 import { execFile } from "node:child_process";
 import * as vscode from "vscode";
 import { parseStatus, type StatusItem } from "../core/platformStatus.ts";
 
-const EVERY_MS = 60_000;
+const EVERY_MS = 30_000;
 const TIMEOUT_MS = 30_000;
 const COLOURS = { warn: "statusBarItem.warningBackground", error: "statusBarItem.errorBackground" } as const;
 

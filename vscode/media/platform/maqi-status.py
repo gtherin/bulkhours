@@ -1,5 +1,6 @@
-"""The MaQI status bar for VS Code: what JupyterLab's MaQI bar shows (memory,
-data rights, idle countdown, egress), computed by MaQI's own code - maqi_lab's
+"""The MaQI status bar for VS Code: memory, CPU, data rights, the machine, data
+out, and a key about to expire. JupyterLab's MaQI bar shows the same items,
+words, icons and order (maqi-lab src-ts/index.ts: change both together). Computed by MaQI's own code - maqi_lab's
 server extension and quota, maqi_data's health check - never re-implemented.
 
 Run by the extension with the hub's Python on a MaQI machine:
@@ -11,6 +12,7 @@ import datetime as dt
 import json
 import os
 import pwd
+import subprocess
 import sys
 import time
 
@@ -44,15 +46,6 @@ def gb(n):
     return ("%.1f Go" if FR else "%.1f GB") % (n / 2**30)
 
 
-def until(iso):
-    try:
-        left = dt.datetime.fromisoformat(iso.replace("Z", "+00:00")) - dt.datetime.now(dt.timezone.utc)
-    except ValueError:
-        return ""
-    m = int(left.total_seconds() // 60)
-    return say("expiré", "expired") if m <= 0 else ("%d h %02d" % (m // 60, m % 60) if m >= 60 else "%d min" % m)
-
-
 def session_cgroup():
     """The session JupyterLab measures: the person's Jupyter server unit, where
     its kernels and the browser VS Code run. A process started over SSH lives
@@ -75,6 +68,17 @@ def limit(base, name):
     return None if v == "max" else int(v)
 
 
+def running_for():
+    """How long the person's Jupyter server has been running, or ""."""
+    try:
+        out = subprocess.run(["systemctl", "show", "jupyter-%s.service" % USER, "-p", "ExecMainStartTimestampMonotonic", "--value"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        m = int(time.clock_gettime(time.CLOCK_MONOTONIC) - int(out) / 1e6) // 60 if out != "0" else 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    return "%dh%02d" % (m // 60, m % 60) if m >= 60 else "%d min" % m if m else ""
+
+
 def memory(base, connected):
     """As maqi_lab.serverext._memory: the working set (current minus inactive
     file cache) against the session's limits."""
@@ -84,7 +88,8 @@ def memory(base, connected):
     soft, hard, core = limit(base, "memory.high"), limit(base, "memory.max"), limit(base, "memory.low")
     killed, slowed = int(events.get("oom_kill", 0)), int(events.get("high", 0))
     cap = soft or hard
-    level = "error" if killed else "warn" if cap and used > 0.9 * cap else "ok"
+    borrowed = used - core if cap and core and core < cap and used > core else 0
+    level = "error" if killed or cap and used >= 0.9 * cap else "warn" if cap and used >= 0.75 * cap else "ok"
     tip = [say("Mémoire de votre session (noyaux, VS Code), comme la barre JupyterLab.",
                "Your session's memory (kernels, VS Code), as JupyterLab's bar.")]
     if core: tip.append(say("Part garantie : ", "Guaranteed share: ") + gb(core))
@@ -92,8 +97,10 @@ def memory(base, connected):
     if hard: tip.append(say("Un noyau est arrêté à ", "A kernel is stopped at ") + gb(hard))
     if connected: tip.append(say("Sessions sur la machine : %d", "Sessions on the machine: %d") % connected)
     if slowed: tip.append(say("Ralentie %d fois", "Slowed %d times") % slowed)
+    if running_for(): tip.append(say("Votre serveur tourne depuis ", "Your server has been running for ") + running_for())
     if killed: tip.append(say("Noyaux arrêtés : %d", "Kernels stopped: %d") % killed)
-    return {"id": "memory", "text": "RAM %s%s" % (gb(used), " / " + gb(cap) if cap else ""),
+    return {"id": "memory", "text": "RAM %s%s%s" % (
+                gb(used), " / " + gb(cap) if cap else "", say(" · %s empruntés", " · %s borrowed") % gb(borrowed) if borrowed else ""),
             "tooltip": "\n".join(tip), "level": level}
 
 
@@ -142,11 +149,8 @@ def data_item():
     w = wasabi()
     ok = [b["bucket"] for b in w["buckets"] if b["ok"]]
     denied = [b["bucket"] for b in w["buckets"] if not b["ok"]]
-    expire = env_file("wasabi.env").get("MAQI_WASABI_EXPIRE", "")
-    left = until(expire) if expire else ""
     tip = ["Wasabi : %s" % (w.get("message") or w.get("state"))]
     tip += ["✓ " + b for b in ok] + ["✗ " + b for b in denied]
-    if left: tip.append(say("Identifiants renouvelés dans ", "Credentials renewed in ") + left)
     level = "ok" if w.get("state") == "ok" else "warn" if ok else "error"
     text = "$(database) %d/%d · %d %s" % (len(ok), len(w["buckets"]), w.get("datasets", 0), say("jeux", "datasets"))
     return {"id": "data", "text": text, "tooltip": "\n".join(tip), "level": level}
@@ -159,12 +163,48 @@ def idle_item(serverext):
         return None
     why = d.get("why") or []
     why = why if isinstance(why, list) else [str(why)]
-    busy = d["status"] == "busy"
-    text = "$(pulse) " + (say("active", "active") if busy else say("inactive", "idle"))
-    tip = (say("La machine reste allumée : ", "The machine stays on: ") if busy
-           else say("Inactive : elle s'éteindra après %d min sans activité.", "Idle: it stops after %d min without activity.") % d.get("delay_minutes", 0))
-    return {"id": "idle", "text": text, "tooltip": tip + ("\n" + "\n".join(why) if why else ""),
-            "level": "ok" if busy else "warn"}
+    status, now = d["status"], time.time()
+    level = "ok"
+    if status == "stopping":
+        left = (d.get("deadline") or 0) - now
+        text = say("arrêt dans %d min", "stopping in %d min") % -(-left // 60) if left > 0 else say("arrêt en cours", "stopping now")
+        tip = say("%s a demandé l'arrêt de cette machine : enregistrez vos fichiers.",
+                  "%s asked to stop this machine: save your files.") % (d.get("by") or say("Quelqu'un", "Someone"))
+        level = "error"
+    elif status == "idle":
+        age = round((now - d["measured_at"]) / 60) if d.get("measured_at") else 0
+        left = max(0, (d.get("off_in_minutes") or 0) - age)
+        text = say("arrêt dans %d min", "off in %d min") % left if left else say("arrêt imminent", "off soon")
+        tip = say("Inactive : elle s'éteint après %d min sans activité.", "Idle: it stops after %d min without activity.") % (d.get("delay_minutes") or 0)
+        level = "warn"
+    elif status == "busy":
+        text = say("active", "active")
+        tip = say("La machine reste allumée : ", "The machine stays on: ")
+    else:
+        text = say("vient de démarrer", "just started")
+        tip = say("Le décompte d'inactivité commence après %d min.", "The idle count starts after %d min.") % (d.get("grace_minutes") or 0)
+    return {"id": "idle", "text": "$(pulse) " + text, "tooltip": tip + ("\n" + "\n".join(why) if why else ""), "level": level}
+
+
+def keys_item():
+    """Only when a key is about to expire: they renew by themselves, so the
+    rest of the time their countdown is nothing to act on."""
+    names = {"llm.env": ("MAQI_LLM_EXPIRE", say("Clé des modèles", "Model key")),
+             "wasabi.env": ("MAQI_WASABI_EXPIRE", say("Clé des données", "Data key"))}
+    left = {}
+    for f, (var, name) in names.items():
+        try:
+            end = dt.datetime.fromisoformat(env_file(f).get(var, "").replace("Z", "+00:00"))
+            left[name] = int((end - dt.datetime.now(dt.timezone.utc)).total_seconds() // 60)
+        except (ValueError, TypeError):
+            pass
+    soon = {n: m for n, m in left.items() if m < 30}
+    if not soon:
+        return None
+    worst = min(soon.values())
+    say_left = lambda m: say("expirée", "expired") if m <= 0 else "%d min" % m
+    return {"id": "keys", "text": "$(key) " + say_left(worst),
+            "tooltip": "\n".join("%s : %s" % (n, say_left(m)) for n, m in soon.items()), "level": "warn"}
 
 
 def egress_item(quota):
@@ -174,7 +214,7 @@ def egress_item(quota):
         return None
     if not st.get("live"):
         return None
-    return {"id": "egress", "text": "$(cloud-upload) %s" % st.get("used_str", ""),
+    return {"id": "egress", "text": "$(cloud-upload) %s" % st.get("used_str", "") ,
             "tooltip": say("Données sorties de la machine (compteur MaQI) : %s sur %s.",
                            "Data sent out of the machine (MaQI meter): %s of %s.") % (st.get("used_str"), st.get("limit_str")),
             "level": "error" if st.get("over") else "warn" if st.get("warn") else "ok"}
@@ -192,7 +232,7 @@ def main():
         base = None
     connected = serverext._connected() if serverext else None
     for make in ((lambda: memory(base, connected)) if base else None, (lambda: cpu(base)) if base else None, data_item,
-                 (lambda: idle_item(serverext)) if serverext else None, (lambda: egress_item(quota)) if quota else None):
+                 (lambda: idle_item(serverext)) if serverext else None, (lambda: egress_item(quota)) if quota else None, keys_item):
         if make is None:
             continue
         try:

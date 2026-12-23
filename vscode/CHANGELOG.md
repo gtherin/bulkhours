@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1 — 2026-12-23
+
+- MaQI: the status bar is refreshed every 30 seconds. It says when memory is borrowed, when an idle machine stops, and when a key is about to expire. JupyterLab's bar now shows the same.
+- MaQI: a machine someone asked to stop says "stopping in N min"; it said "idle".
+
 ## 1.7.0 — 2026-12-23
 
 - An answer goes on when its window closes or reloads. The next window takes it up where it is, or finds it finished in the chat. Meanwhile the chat's own rules decide, and what they would put to the person waits for them. Closing the tab stops it, as before (on Linux, so on the hubs).
