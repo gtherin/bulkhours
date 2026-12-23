@@ -16,7 +16,6 @@
   const ARROW = '<svg viewBox="0 0 16 16"><path d="M8 2.5 3 7.5l1.1 1.1L7.2 5.5V13.5h1.6V5.5l3.1 3.1L13 7.5z"/></svg>';
   const SQUARE = '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>';
   let busy = false;
-  let waiting = false;    // a colleague is asking in this shared chat
   compact.textContent = W.compact; compact.title = W.compactHint;
   clear.textContent = W.clear; clear.title = W.clearHint;
   budget.title = W.budgetTitle;
@@ -59,14 +58,37 @@
   // Only data:image URLs the extension built itself are ever drawn.
   const { people, face, picture, PENCIL, EYE } = globalThis.bhPeople;
 
-  // Who asked, when it was not the person looking.
+  // Over a question: who asked, and when. Over what answers it: which model
+  // (its own mark: a square, people are round), and when it had finished.
+  const MARKS = [["deepseek", "D", "#4d6bfe"], ["kimi", "K", "#6b4fd8"], ["glm", "G", "#0f8f86"], ["claude", "C", "#c4623f"], ["qwen", "Q", "#8a3ffc"], ["mistral", "M", "#d9480f"], ["gemini", "G", "#1a73e8"], ["gpt", "O", "#3f3f46"]];
+  function mark(label) {
+    const [, letter, colour] = MARKS.find(([k]) => label.toLowerCase().includes(k)) || ["", label.slice(0, 1).toUpperCase() || "?", "#5f6b7a"];
+    return `<b class="model" style="background:${colour}" aria-hidden="true">${esc(letter)}</b>`;
+  }
+  function clock(at) {
+    if (!at) return "";
+    const d = new Date(at), today = d.toDateString() === new Date().toDateString();
+    const say = d.toLocaleString(lang, today ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return `<time title="${esc(d.toLocaleString(lang, { dateStyle: "full", timeStyle: "medium" }))}">${esc(say)}</time>`;
+  }
+  const label = (id, s) => s.modelLabels[id] || id;
   function asker(e, s) {
-    const by = e.by || (s.reading && s.reading.several ? s.reading.owner : "");
-    return by === s.me ? "" : by;
+    const by = e.by || (s.reading ? s.reading.owner : s.me);
+    return `<div class="head by">${by === s.me ? "" : `<span class="name">${esc(by)}</span>`}${clock(e.at)}<span class="face" title="${esc(by)}">${face({ avatar: (s.faces || {})[by] || "", name: by })}</span></div>`;
+  }
+  // Each entry, under its head: `enter` gives the new ones their arrival.
+  function entries(list, s, enter = () => false) {
+    let ask;
+    return list.map((e, i) => {
+      let head = "";
+      if (e.kind === "user") { ask = e; head = asker(e, s); }
+      else if (ask && ask.model && e.kind !== "notice") { const by = label(ask.model, s); head = `<div class="head">${mark(by)}<span class="name">${esc(by)}</span>${clock(ask.done)}</div>`; ask = undefined; }
+      return head + entry(e).replace(/^<(\w+) class="/, (m) => (enter(i) ? `${m}enter ` : m));
+    }).join("");
   }
   function entry(e) {
     switch (e.kind) {
-      case "user": return `<div class="msg user">${e.who ? `<div class="who">${esc(e.who)}</div>` : ""}${(e.images || []).length ? `<div class="imgs">${e.images.map(picture).join("")}</div>` : ""}${inline(e.text)}</div>`;
+      case "user": return `<div class="msg user">${(e.images || []).length ? `<div class="imgs">${e.images.map(picture).join("")}</div>` : ""}${inline(e.text)}</div>`;
       case "agent": return `<div class="msg agent">${markdown(e.text)}</div>`;
       case "thought": return `<details class="thought"><summary>${esc(W.thinking)}</summary>${markdown(e.text)}</details>`;
       case "plan": return `<ol class="plan">${e.entries.map((p) => `<li class="${p.status}">${esc(p.content)}</li>`).join("")}</ol>`;
@@ -354,22 +376,28 @@
     if (switched) { shownTab = s.tab; shown = s.transcript.length; }
     if (s.transcript.length < shown) shown = 0;
     log.innerHTML = s.transcript.length
-      ? s.transcript.map((e, i) => entry(e.kind === "user" ? { ...e, who: asker(e, s) } : e).replace(/^<(\w+) class="/, (m) => i >= shown ? `${m}enter ` : m)).join("")
+      ? entries(s.transcript, s, (i) => i >= shown)
       : `<div class="welcome"><h2>${esc(W.title)}</h2><p>${esc(W.emptyChat)}</p><div class="suggest">`
         + ["suggestGraphs", "suggestExplain", "suggestBuild", "suggestFaster"].map((k) => `<button type="button">${esc(W[k])}</button>`).join("")
         + `</div>${recentList(s.recent || [])}</div>`;
     log.querySelectorAll(".suggest button").forEach((b) => b.onclick = () => { input.value = b.textContent; grow(); input.focus(); });
     log.querySelectorAll(".recent button").forEach((b) => b.onclick = () => vscode.postMessage({ type: "openConversation", file: b.dataset.file }));
     shown = s.transcript.length;
-    const label = s.agentId ? s.agent : (s.modelLabels[s.model] || s.model);
+    const writer = s.agentId ? s.agent : label(s.model, s);
     if (s.starting) log.innerHTML += `<div class="notice">${esc(W.startingAgent)}</div>`;
     else if (s.pending) log.innerHTML += `<div class="pending"><p>${esc(W.pendingHint)}</p><button type="button" id="runpending">▶ ${esc(W.runPending)}</button></div>`;
     else if (s.busy) log.innerHTML += `<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
-      + `<span class="name">${esc(label)}</span> <span class="verb">${esc(W.thinkingVerb)}</span><span class="activity"></span></div>`;
-    else if (s.asked) log.innerHTML += `${s.asked.entries.map((e) => entry({ ...e, who: asker(e, s) })).join("")}<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
+      + `<span class="name">${esc(writer)}</span> <span class="verb">${esc(W.thinkingVerb)}</span><span class="activity"></span></div>`;
+    else if (s.asked) log.innerHTML += `${entries(s.asked.entries, s)}<div class="writing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>`
       + `<span class="name">${esc(s.asked.by)}</span> <span class="verb">${esc(W.isAsking)}</span></div>`;
     if (s.reading) log.innerHTML += `<div class="pending"><p>${esc((s.reading.ended ? W.readingEnded : s.reading.mayWrite ? W.readingMayWrite : W.readingOf).replace("{owner}", s.reading.owner))}</p>`
       + (s.reading.ended ? "" : (s.reading.mayWrite ? `<button type="button" id="join">${esc(W.join)}</button> ` : "") + `<button type="button" id="readcopy"${s.reading.mayWrite ? ` class="second"` : ""}>${esc(W.readingCopy)}</button><p class="after">${esc(W.readingHint)}</p>`) + `</div>`;
+    // Asked meanwhile: each goes when its turn comes.
+    log.innerHTML += (s.waiting || []).map((w) => `<div class="msg user waits"><span>${esc(w.text)}</span>${w.images ? `<i>${esc(W.waitingImages.replace("{n}", w.images))}</i>` : ""}${s.busy ? `<button type="button" data-hurry="${w.id}" title="${esc(W.waitingHurry)}" aria-label="${esc(W.waitingHurry)}">${ARROW}</button>` : ""}<button type="button" data-drop="${w.id}" title="${esc(W.waitingDrop)}" aria-label="${esc(W.waitingDrop)}">×</button></div>`).join("")
+      + (s.held && (s.waiting || []).length ? `<button type="button" class="link sendnow" id="sendnow">${esc(W.waitingSend)}</button>` : "");
+    log.querySelectorAll("[data-drop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dropWaiting", id: Number(b.dataset.drop) }));
+    log.querySelectorAll("[data-hurry]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "sendWaiting", id: Number(b.dataset.hurry) }));
+    if ($("sendnow")) $("sendnow").onclick = () => vscode.postMessage({ type: "sendWaiting" });
     if ($("join")) $("join").onclick = () => vscode.postMessage({ type: "joinShared" });
     if ($("readcopy")) $("readcopy").onclick = () => vscode.postMessage({ type: "continueShared" });
     if ($("runpending")) $("runpending").onclick = () => vscode.postMessage({ type: "runPending" });
@@ -378,11 +406,10 @@
     drawAsks(s.asks || []);
     if (atBottom || (s.asks || []).length || switched) log.scrollTop = log.scrollHeight;
     busy = s.busy;
-    waiting = Boolean(s.asked) && !busy;
-    go.disabled = waiting;
+    drawLater();
     go.classList.toggle("stop", busy);
     go.innerHTML = busy ? SQUARE : ARROW;
-    go.title = busy ? W.stop : waiting ? W.waitTurn.replace("{who}", s.asked.by) : W.send;
+    go.title = busy ? W.stop : s.asked ? W.waitTurn.replace("{who}", s.asked.by) : W.send;
     go.setAttribute("aria-label", go.title);
     linkFiles();
     model.innerHTML = menu(s);
@@ -458,11 +485,17 @@
     }
   });
   // The text box grows with what is typed, up to its max-height.
-  function grow() { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; }
+  // While an answer is written the round button stops it: this one sends after.
+  const later = $("later");
+  later.innerHTML = ARROW;
+  later.title = W.sendLater;
+  later.setAttribute("aria-label", W.sendLater);
+  function drawLater() { later.hidden = !busy || !input.value.trim(); }
+  function grow() { drawLater(); input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; }
   input.addEventListener("input", grow);
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    if (busy || waiting || !input.value.trim()) return;     // Enter mid-turn keeps the text
+    if (!input.value.trim()) return;
     vscode.postMessage({ type: "send", text: input.value, images: pasted });
     input.value = "";
     grow();

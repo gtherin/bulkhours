@@ -107,7 +107,7 @@ export function soFar(s: Share, me: Me, n: number, lines: Line[], told: string):
   return now;
 }
 
-export const entriesOf = (turn: Turn): Transcript => turn.lines.reduce<Transcript>((all, l) => (l.t === "prompt" ? addUserPrompt(all, promptText(l.content), promptImages(l.content), turn.by)
+export const entriesOf = (turn: Turn): Transcript => turn.lines.reduce<Transcript>((all, l) => (l.t === "prompt" ? addUserPrompt(all, promptText(l.content), promptImages(l.content), turn.by, l)
   : l.t === "update" ? applyUpdate(all, l.update) : all), []);
 
 export function beat(s: Share, n: number): void {

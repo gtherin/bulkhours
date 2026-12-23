@@ -25,7 +25,7 @@ import { askingNow, entriesOf, mayWrite, sameShare, since, takeIn, turnsOf } fro
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
 
 type FromPanel =
-  | { type: "ready" } | { type: "signIn" } | { type: "signInCode" } | { type: "cancel" } | { type: "newChat" }
+  | { type: "ready" } | { type: "signIn" } | { type: "signInCode" } | { type: "cancel" } | { type: "sendWaiting"; id?: number } | { type: "dropWaiting"; id: number } | { type: "newChat" }
   | { type: "send"; text: string; images?: Pasted[] } | { type: "model"; model: string }
   | { type: "compact" } | { type: "clear" } | { type: "pickAgent" }
   | { type: "choose"; agent: string; model?: string }
@@ -490,6 +490,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       tab.asked = asked;
       tab.wasTogether = Boolean(s);
       if (changed && tab === this.active) void this.render();
+      // The colleague is answered: this person's waiting message has its turn.
+      if (tab.waiting.length && !tab.held && !tab.busy && !asked) void this.sendWaiting(tab);
     } catch (e) { this.log.append(`shared chat not followed: ${(e as Error).message}\n`); }
   }
 
@@ -498,10 +500,6 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     if (!file) return undefined;
     return this.sharedNow().shares.find((s) => s.writers.length > 0
       && (s.mine ? s.source === realPlace(file) : tab.shared !== "" && sameShare(s.file, tab.shared) && mayWrite(s, this.me.username)));
-  }
-
-  giveBack(tab: Tab, text: string): void {
-    if (tab === this.active) void this.view?.webview.postMessage({ type: "insert", text });
   }
 
   // Writing in someone's chat: said first, since everybody in it reads it.
@@ -727,6 +725,10 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   // A colleague's picture, asked once per window; "" until it is there: the panel draws initials.
   private readonly pictures = new Map<string, string>();
+  private facesIn(tab: Tab): Record<string, string> {
+    const who = new Set([this.me.username, tab.reading?.owner, tab.asked?.by, ...tab.transcript.map((e) => (e.kind === "user" ? e.by : ""))]);
+    return Object.fromEntries([...who].filter((w): w is string => Boolean(w)).map((w) => [w, this.pictureOf(w)]));
+  }
   private pictureOf(who: string): string {
     const known = this.pictures.get(who);
     if (known !== undefined) return known;
@@ -783,6 +785,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       case "signInCode": return this.creds.signInWithCode?.();
       case "newChat": return this.newChat();
       case "cancel": return tab.stop();
+      case "sendWaiting": return m.id === undefined ? this.sendWaiting(tab) : tab.hurry(m.id);
+      case "dropWaiting": tab.dropWaiting(m.id); return this.render();
       case "model": return this.choose("", m.model);
       case "permission":
         this.tabs.some((t) => t.answer(m.id, m.optionId));
@@ -803,6 +807,11 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     if (!(await this.stopFirst(tab, "clearStops", "stopAndClear"))) return;
     tab.clear();
     this.show(tab);
+  }
+
+  private async sendWaiting(tab: Tab): Promise<void> {
+    if (this.tabs.filter((x) => x.busy).length >= MAX_RUNNING) return;   // tried again later
+    try { await tab.next(); } catch (e) { tab.failed((e as Error).message); await this.render(); }
   }
 
   private async send(tab: Tab, text: string, images: Pasted[]): Promise<void> {
@@ -990,10 +999,11 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       recent: tab.empty ? this.recent() : [],
       canShareChat: this.sharedNow().groups.length > 0 && Boolean(tab.conversation) && !tab.shared,
       sharedWith: this.chatSharedWith(tab), reading: tab.reading ? { owner: tab.reading.owner, ended: tab.reading.ended, mayWrite: tab.reading.mayWrite, several: tab.reading.several } : null,
-      me: this.me.username, asked: tab.asked ?? null, theirs: Boolean(this.theirsIn(tab)),
+      me: this.me.username, faces: this.facesIn(tab), asked: tab.asked ?? null, theirs: Boolean(this.theirsIn(tab)),
       shared: this.sharedNow().shares.filter((s) => !s.mine && s !== this.theirsIn(tab)).map(({ name, owner, file }) => ({ name, owner, file, avatar: this.pictureOf(owner) })),
       hasDashboard: this.boardShown(tab),
       pending: Boolean(tab.pending) && !tab.busy,
+      waiting: tab.waiting.map((w) => ({ id: w.id, text: w.text, images: w.images.length })), held: tab.held && !tab.busy,
     });
   }
 }
@@ -1051,7 +1061,7 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
   "suggestGraphs", "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "recentTitle", "questionsCount", "pasteCode", "readOnly", "folderMove", "permShortAsk", "permShortRead", "runPending", "pendingHint",
-  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "dashboardTheirHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn",
+  "folderTitle", "folderChoose", "dashboardOpen", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "dashboardTheirHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn", "sendLater", "waitingSend", "waitingDrop", "waitingHurry", "waitingImages",
   "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 
@@ -1082,7 +1092,7 @@ function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, l
 <form id="ask" hidden><div id="budgetline" hidden><span class="fill"></span></div>
 <div id="thumbs" hidden></div><textarea id="input" rows="1"></textarea>
 <div class="tools"><select id="model" class="pill"></select>
-<span class="spacer"></span><button type="button" id="mic" class="icon" hidden></button><button type="submit" id="go"></button></div></form>
+<span class="spacer"></span><button type="button" id="mic" class="icon" hidden></button><button type="submit" id="later" class="icon" hidden></button><button type="submit" id="go"></button></div></form>
 <div id="meters" class="meters" hidden><span id="budget" class="m" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6"/></svg><span class="txt"></span></span>
 <span id="context" class="m"><svg class="ring" viewBox="0 0 16 16" aria-hidden="true" hidden><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6"/></svg><span class="txt"></span></span>
 <span class="spacer"></span><button type="button" id="compact" class="link"></button><button type="button" id="clear" class="link"></button></div>

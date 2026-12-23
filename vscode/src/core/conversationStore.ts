@@ -32,7 +32,7 @@ import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, 
 import { basename, dirname, join } from "node:path";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import { inside } from "./workingFolder.ts";
-import { addUserPrompt, applyUpdate, type Entry, type Transcript } from "./transcript.ts";
+import { addUserPrompt, answered, applyUpdate, type Entry, type Transcript } from "./transcript.ts";
 
 // Where conversations, sessions and the agents' own files live. One rule,
 // XDG (owner, 2026-11-12: "use the .local as behaviour"):
@@ -52,9 +52,9 @@ export function stateRoot(env: Record<string, string | undefined>, home: string,
 export type Header = { agent: string; session: string; model: string; school: string; cwd: string; name?: string };
 export type Line =
   | ({ t: "header"; v: 1; created: string } & Header)
-  | { t: "prompt"; content: ContentBlock[] }
+  | { t: "prompt"; content: ContentBlock[]; model?: string; at?: number }
   | { t: "update"; update: SessionUpdate }
-  | { t: "stop"; reason: string }
+  | { t: "stop"; reason: string; at?: number }
   | ({ t: "session" } & Pick<Header, "agent" | "session" | "model">)
   | { t: "title"; title: string }
   | { t: "name"; name: string }
@@ -101,7 +101,7 @@ export class Conversation {
 
   constructor(file: string) { this.file = file; }
 
-  prompt(content: ContentBlock[]): void { this.write({ t: "prompt", content }); }
+  prompt(content: ContentBlock[], of: { model?: string; at?: number } = {}): void { this.write({ t: "prompt", content, ...of }); }
 
   update(u: SessionUpdate): void {
     if (!KEPT.has(u.sessionUpdate)) return;                    // usage, commands...: not the conversation
@@ -131,7 +131,7 @@ export class Conversation {
   end(reason: string): void {
     this.append(this.running());
     this.turn = [];
-    this.write({ t: "stop", reason });
+    this.write({ t: "stop", reason, at: Date.now() });
   }
 
   switched(h: Pick<Header, "agent" | "session" | "model">): void { this.write({ t: "session", ...h }); }
@@ -375,10 +375,10 @@ export class ConversationStore {
       else if (l.t === "prompt") {
         const text = promptText(l.content);
         if (!questions++ && !title) title = firstLine(text);
-        transcript = addUserPrompt(transcript, text, promptImages(l.content), by);
+        transcript = addUserPrompt(transcript, text, promptImages(l.content), by, { model: l.model ?? header?.model, at: l.at });
         pending = true;
       } else if (l.t === "update") { transcript = applyUpdate(transcript, l.update); pending = false; started = true; }
-      else if (l.t === "stop") { pending = false; started = true; }
+      else if (l.t === "stop") { pending = false; started = true; transcript = answered(transcript, l.at); }
     }
     return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, board, conversation: new Conversation(file) } : undefined;
   }

@@ -237,6 +237,37 @@ test("Stop reaches a working agent, and the panel says how the turn ended", asyn
   p.view.newChat();
 });
 
+test("messages sent during an answer wait, can be removed, and go in order; after Stop they stay until sent", async () => {
+  const p = panel();
+  await p.send({ type: "send", text: "hello" });
+  const asked = () => p.last().transcript.filter((e: any) => e.kind === "user").map((e: any) => e.text);
+  const turn = p.send({ type: "send", text: "wait" });
+  await new Promise((r) => setTimeout(r, 60));
+  for (const text of ["one", "never", "two"]) await p.send({ type: "send", text });
+  await p.send({ type: "dropWaiting", id: p.last().waiting[1].id });
+  assert.deepEqual([p.last().busy, p.last().waiting.map((w: any) => w.text)], [true, ["one", "two"]]);
+  await turn;
+  assert.deepEqual([asked(), p.last().waiting, p.last().busy], [["hello", "wait", "one", "two"], [], false]);
+
+  const stopped = p.send({ type: "send", text: "wait" });
+  await new Promise((r) => setTimeout(r, 60));
+  await p.send({ type: "send", text: "three" });
+  await p.send({ type: "cancel" });
+  await stopped;
+  assert.deepEqual([asked().at(-1), p.last().held, p.last().waiting.length], ["wait", true, 1]);
+  await p.send({ type: "sendWaiting" });
+  assert.deepEqual([asked().at(-1), p.last().held, p.last().waiting.length], ["three", false, 0]);
+
+  const long = p.send({ type: "send", text: "wait" });
+  await new Promise((r) => setTimeout(r, 60));
+  for (const text of ["later", "urgent"]) await p.send({ type: "send", text });
+  await p.send({ type: "sendWaiting", id: p.last().waiting[1].id });
+  await long;
+  assert.deepEqual([asked().slice(-3), p.last().waiting.length], [["wait", "urgent", "later"], 0]);
+  assert.ok(texts(p.last()).includes("stopped: cancelled"), "the current answer was stopped for it");
+  p.view.newChat();
+});
+
 test("closing a permission prompt without choosing refuses the action", async () => {
   const p = panel();
   const turn = p.send({ type: "send", text: `write ${folder}/never.txt` });
@@ -1160,7 +1191,7 @@ test("two people write in one chat: one at a time, each named, each agent told w
     assert.deepEqual(["dashboard.html", "dashboard.previous.html"].map((f) => readFileSync(join(dirname(boards[0]), f), "utf8")), ["<p>carla's</p>", "<p>ann's</p>"]);
     await eventually(() => JSON.stringify(p.last().transcript).includes("carla changed this chat's dashboard"));
 
-    // Ann is asking: carla's question waits, and comes back to her box.
+    // Ann is asking: carla's question waits, and goes once ann is answered.
     const s0 = p.view.together((p.view as any).active)!, place = dirname(s0.place), turns = join(s0.place, "turns");
     const say = (n: number, text: string) => putIn(s0, join(turns, `${String(n).padStart(4, "0")}.jsonl`), text);
     say(9, '{"t":"by","by":"ann"}\n{"t":"prompt","content":[{"type":"text","text":"slow one"}]}\n');
@@ -1169,13 +1200,17 @@ test("two people write in one chat: one at a time, each named, each agent told w
     say(9, '{"t":"by","by":"ann"}\n{"t":"prompt","content":[{"type":"text","text":"slow one"}]}\n{"t":"update","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"half of it"}}}\n');
     c.view.follow();
     await eventually(() => c.last().asked?.entries[1]?.text === "half of it");
-    await ask(c, "me too");
-    assert.deepEqual([who(c).length, c.posted.filter((m: any) => m.type === "insert").at(-1)?.text], [4, "me too"]);
+    await c.send({ type: "send", text: "me too" });
+    assert.deepEqual([who(c).length, c.last().waiting.map((w: any) => w.text), c.last().held], [4, ["me too"], false]);
+    c.view.follow();
+    assert.equal(c.last().waiting.length, 1, "not while ann is asking");
     say(9, '{"t":"by","by":"ann"}\n{"t":"prompt","content":[{"type":"text","text":"slow one"}]}\n{"t":"stop","reason":"end_turn"}\n');
     // Someone who was not invited to write is not read.
     say(10, '{"t":"by","by":"simon"}\n{"t":"prompt","content":[{"type":"text","text":"let me in"}]}\n{"t":"stop","reason":"end_turn"}\n');
+    c.view.follow();
+    await eventually(() => who(c).some(([, x]: string[]) => x === "me too") && !c.last().busy);
     await ask(c, "last of carla");
-    assert.deepEqual(who(c).slice(4), [["ann", "slow one"], ["", "last of carla"]]);
+    assert.deepEqual(who(c).slice(4), [["ann", "slow one"], ["", "me too"], ["", "last of carla"]]);
 
     // Her right is taken back: what she said stays, what she says next is hers.
     writers = [];

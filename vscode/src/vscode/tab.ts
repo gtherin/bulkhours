@@ -13,8 +13,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
-import { addNotice, addUserPrompt, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
-import { condensed, type Conversation, type ConversationStore, type Opened, type Status } from "../core/conversationStore.ts";
+import { addNotice, addUserPrompt, answered, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
+import { condensed, type Conversation, type ConversationStore, type Line, type Opened, type Status } from "../core/conversationStore.ts";
 import { claim, finish, givePage, LIVE_MS, soFar, takeIn, takePage, unheard } from "../core/together.ts";
 import type { Me, Share } from "../core/sharing.ts";
 import type { KeySource } from "./credentials.ts";
@@ -50,8 +50,6 @@ export interface TabHost {
   together(tab: Tab): Share | undefined;
   readonly me: Me;
   readonly etc: string;
-  // A text not sent goes back to the box.
-  giveBack(tab: Tab, text: string): void;
   // Asked before a running computation is stopped with its agent.
   mayStop(): Promise<boolean>;
   askId(): number;
@@ -81,6 +79,12 @@ export class Tab {
   // A request written in the record and never run (a conversation another
   // tool prepared): Start runs it as it is.
   pending = "";
+  // Asked while an answer was being written, here or by a colleague: each goes
+  // when its turn comes. `held`: the last answer was stopped or failed, so
+  // they wait for the person to say.
+  waiting: { id: number; text: string; images: Pasted[] }[] = [];
+  held = false;
+  private hurried = false;   // stopped to let a waiting message go
   // Someone else's conversation, only read here: whose, and its shared file.
   reading: { owner: string; file: string; stamp: string; ended: boolean; mayWrite: boolean; several: boolean } | undefined;
   // A chat several write in: its last turn here and who asked, the shared
@@ -249,6 +253,13 @@ export class Tab {
 
   agentSpec(key: Key | undefined): AgentSpec { return this.host.agent(key, this.choice?.agent); }
 
+  // Who answers, as it is written with the question: the school's model, or
+  // the person's own agent by its name.
+  private answering(): string {
+    const key = this.host.creds.known();
+    try { const a = this.agentSpec(key); return key && a !== key.agent ? a.label : this.model(key); } catch { return ""; }
+  }
+
   model(key: Key | undefined): string { return this.host.model(key, this.choice?.model); }
 
   // Clear: a new conversation in this tab (the old one stays in the history).
@@ -264,6 +275,8 @@ export class Tab {
     this.title = "";
     this.name = "";
     this.pending = "";
+    this.waiting = [];
+    this.held = false;
     this.transcript = [];
     this.usage = null;
     this.choice = undefined;
@@ -305,18 +318,53 @@ export class Tab {
     if (this.pending) await this.send(this.pending, [], true);
   }
 
-  async send(text: string, pasted: Pasted[] = [], written = false): Promise<void> {
-    if (this.busy || this.reading || !text.trim()) return;
+  // The first message waiting, if nobody is being answered.
+  async next(): Promise<void> {
+    if (this.busy || this.reading || this.asked || !this.waiting.length) return;
+    const [w] = this.waiting.splice(0, 1);
+    await this.send(w.text, w.images, false, w.id);
+  }
+
+  // This one now: the answer under way is stopped for it.
+  async hurry(id: number): Promise<void> {
+    const w = this.waiting.find((x) => x.id === id);
+    if (!w) return;
+    this.waiting = [w, ...this.waiting.filter((x) => x !== w)];
+    if (!this.busy) return this.next();
+    this.hurried = true;
+    await this.stop();
+  }
+
+  dropWaiting(id: number): void { this.waiting = this.waiting.filter((w) => w.id !== id); }
+
+  // Not now: after the answer under way. One that had its turn and lost it to
+  // a colleague stays first.
+  private wait(text: string, images: Pasted[], id?: number): void {
+    const w = { id: id ?? this.host.askId(), text, images };
+    this.waiting = id === undefined ? [...this.waiting, w] : [w, ...this.waiting];
+    this.host.changed(this);
+  }
+
+  async send(text: string, pasted: Pasted[] = [], written = false, waited?: number): Promise<void> {
+    if (this.reading || !text.trim()) return;
+    if (this.busy) return this.wait(text, pasted, waited);
+    if (await this.exchange(text, pasted, written, waited) && !this.held) await this.next();
+  }
+
+  // One question and its answer; false when a colleague is being answered.
+  private async exchange(text: string, pasted: Pasted[], written: boolean, waited?: number): Promise<boolean> {
+    this.held = this.hurried = false;
     const images = pasted.filter((i) => IMAGE_TYPES.has(i.mimeType) && /^[A-Za-z0-9+/=]+$/.test(i.data));
     const question = [{ type: "text" as const, text }, ...images.map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }))];
+    const of = { model: this.answering(), at: Date.now() }, asked = { t: "prompt" as const, content: question, ...of };
     const s = this.host.together(this);
-    const n = s && this.takeTurn(s, text, question);
-    if (s && !n) return;
+    const n = s && this.takeTurn(s, asked);
+    if (s && !n) { this.wait(text, pasted, waited); return false; }
     // As it is now: with its new key, once someone was taken out of it.
     const now = () => this.host.together(this) ?? s!;
     const began = Date.now();
     let told = "";
-    const beats = s && n ? setInterval(() => { told = soFar(now(), this.host.me, n, [{ t: "prompt", content: question }, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
+    const beats = s && n ? setInterval(() => { told = soFar(now(), this.host.me, n, [asked, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
     beats?.unref?.();
     this.pending = "";
     this.changes.begin();
@@ -329,8 +377,9 @@ export class Tab {
     this.activityTimer = setInterval(() => this.host.turnTick(), 60_000);
     this.activityTimer.unref?.();
     const missed = unheard(this.transcript, this.host.me.username);
-    if (!written) this.transcript = addUserPrompt(this.transcript, text, images.map((i) => `data:${i.mimeType};base64,${i.data}`));
+    if (!written) this.transcript = addUserPrompt(this.transcript, text, images.map((i) => `data:${i.mimeType};base64,${i.data}`), "", of);
     this.host.changed(this);
+    this.held = true;
     try {
       // A new conversation is named from its first question, before its
       // agent starts: the agent is told its name and its run directory.
@@ -338,7 +387,8 @@ export class Tab {
       const session = await this.ensureSession();
       if (this.stopAsked) {
         this.transcript = addNotice(this.transcript, t(this.host.lang, "stoppedBeforeStart"));
-        return;
+        this.held = !this.hurried;
+        return true;
       }
       if (images.length && !session.acceptsImages) this.transcript = addNotice(this.transcript, t(this.host.lang, "noImages"));
       // An agent that was not part of the conversation is handed it first.
@@ -350,14 +400,16 @@ export class Tab {
       // Said to be this person's, after someone else's turn.
       const me = this.host.me.username;
       if (n || (this.lastBy && this.lastBy !== me)) this.conversation?.asked(this.turn = n || this.turn, this.lastBy = me);
-      if (!written) this.conversation?.prompt(question);
+      if (!written) this.conversation?.prompt(question, of);
       if (this.conversation && !this.title) this.title = this.host.store.read(this.conversation.file)?.title ?? "";
       let stop = "error";
       try {
         stop = await session.prompt(text, activeFileContext(), images, preface, await this.noteFor(session));
       } finally {
         this.conversation?.end(stop);
+        this.transcript = answered(this.transcript, Date.now());
       }
+      this.held = stop !== "end_turn" && !this.hurried;
       if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
     } finally {
       clearInterval(beats);
@@ -369,19 +421,16 @@ export class Tab {
       this.host.turnEnded();
       this.armIdle();
     }
+    return true;
   }
 
   // One request at a time in a shared chat: this one's turn, unless a
   // colleague is asking.
-  private takeTurn(s: Share, text: string, question: ContentBlock[]): number | undefined {
+  private takeTurn(s: Share, asked: Line): number | undefined {
     this.catchUp(s);
     this.catchUpPage(s);
-    const got = claim(s, this.host.me, this.turn, { t: "prompt", content: question }, this.host.etc);
-    if ("n" in got) return got.n;
-    this.host.giveBack(this, text);
-    this.transcript = addNotice(this.transcript, t(this.host.lang, "othersTurn", { who: got.busy }));
-    this.host.changed(this);
-    return undefined;
+    const got = claim(s, this.host.me, this.turn, asked, this.host.etc);
+    return "n" in got ? got.n : undefined;
   }
 
   private giveTurn(s: Share, n: number, began: number): void {
