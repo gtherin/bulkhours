@@ -5,7 +5,7 @@ import ts from "typescript";
 
 // A name taken out while still used blanks the panel only when that line runs
 // (1.3.0: `picture`, in any chat with a pasted image). Nothing else reads these.
-const GIVEN = ["acquireVsCodeApi", "PEOPLE_CSS", "PEOPLE_ACCENT", "PEOPLE_STATE"];   // by VS Code, by barHtml
+const GIVEN = ["acquireVsCodeApi", "PEOPLE_CSS", "PEOPLE_ACCENT", "PEOPLE_STATE", "PEOPLE_RELOAD"];   // by VS Code, by barHtml
 
 test("the panel's scripts use no name that does not exist", () => {
   const files = ["chat.js", "people.js", "page.js", "markdown.js"].map((f) => fileURLToPath(new URL(`../media/${f}`, import.meta.url)));

@@ -5,10 +5,10 @@ import * as vscode from "vscode";
 import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession } from "../core/acpSession.ts";
 import { agentHome, launchFor, type AgentSpec } from "../core/agents.ts";
-import { decide, defaults, filesOf, type Action, type Grant, type Permissions, tooWide, type Verdict } from "../core/workingFolder.ts";
+import { decide, defaults, filesOf, inside, realPlace, type Action, type Grant, type Permissions, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
-import { pageOf } from "../core/dashboards.ts";
-import { mkdirSync } from "node:fs";
+import { hasOwn, pageOf } from "../core/dashboards.ts";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
@@ -145,7 +145,7 @@ export class Tab {
   constructor(host: TabHost) { this.host = host; this.ownFolder = host.workingFolder(); }
 
   // Nothing said in it yet: a new chat may reuse it.
-  get empty(): boolean { return !this.transcript.length && !this.conversation; }
+  get empty(): boolean { return !this.transcript.length && !this.conversation && !this.title; }
 
   // A computation the agent left running: it dies with the agent.
   get computing(): boolean { return this.session?.working ?? false; }
@@ -168,6 +168,7 @@ export class Tab {
     this.prime = o.transcript.length > 0;
     this.ownFolder = o.header.cwd || undefined;
     this.permissions = defaults();
+    this.grantBoard();
     this.changes = new Changes();
     this.tookBack = "";
     this.title = o.title;
@@ -184,7 +185,7 @@ export class Tab {
     this.reading = { owner: s.owner, file: s.file, stamp, ended: false, mayWrite, several: s.writers.length > 0 };
   }
 
-  private follows(o: Opened): void { this.turn = o.turn; this.lastBy = o.by; this.shared = o.shared; }
+  private follows(o: Opened): void { this.turn = o.turn; this.lastBy = o.by; this.shared = o.shared; this.board = o.board; }
 
   // No longer one side of a shared chat: said, and this record goes on alone.
   leave(): void {
@@ -201,9 +202,11 @@ export class Tab {
     return true;
   }
 
-  // Where this side keeps the chat's one dashboard: in its folder, or apart
-  // for who only reads it.
+  // Where this side keeps the chat's one dashboard: where it was when the chat
+  // moved or the person said, else in its folder, or apart for who only reads it.
+  private board = "";
   pageDir(s?: Share): string {
+    if (this.board && !this.reading) return this.board;
     if (this.folder && this.name && !tooWide(this.folder, homedir()) && !this.reading) return dirname(pageOf(this.folder, this.name));
     return s && !s.mine ? this.host.store.pagesDir(s.file) : "";
   }
@@ -217,8 +220,24 @@ export class Tab {
 
   // Another working folder. An agent session cannot move: the next message
   // starts one there, handed the conversation.
+  hasDashboard(): boolean {
+    const dir = this.reading ? "" : this.pageDir();
+    return dir !== "" && hasOwn(dir, starterOf(this.host.ctx));
+  }
+
+  // One the person has already becomes this chat's: its assistant may edit it.
+  useDashboard(dir: string): void {
+    this.board = dir;
+    this.conversation?.dashboardAt(dir);
+    this.grantBoard();
+  }
+  private grantBoard(): void {
+    if (this.board && !tooWide(this.board, homedir()) && !(this.folder && inside(this.board, this.folder))) this.permissions.grants.push({ kind: "folder", of: realPlace(this.board) });
+  }
+
   move(folder: string): void {
     if (folder === this.folder) return;
+    if (!this.board && this.hasDashboard()) this.useDashboard(this.pageDir());
     this.forget();
     this.ownFolder = folder;
     if (!this.conversation) return;
@@ -238,7 +257,7 @@ export class Tab {
     this.reading = undefined;
     this.asked = undefined;
     this.turn = 0;
-    this.lastBy = this.shared = "";
+    this.lastBy = this.shared = this.board = "";
     this.wasTogether = false;
     this.conversation = undefined;
     this.prime = false;
@@ -257,8 +276,9 @@ export class Tab {
   claimName(): string { return (this.name ||= this.host.store.reserve(basename(this.folder ?? "chat"))); }
 
   rename(title: string): void {
-    if (!this.conversation || !title.trim()) return;
-    this.name = this.host.store.rename(this.conversation.file, title);
+    if (this.reading || !title.trim()) return;
+    // Nothing said yet, no record: it takes the name when it starts.
+    if (this.conversation) this.name = this.host.store.rename(this.conversation.file, title);
     this.title = title.trim();
   }
 
@@ -292,9 +312,11 @@ export class Tab {
     const s = this.host.together(this);
     const n = s && this.takeTurn(s, text, question);
     if (s && !n) return;
+    // As it is now: with its new key, once someone was taken out of it.
+    const now = () => this.host.together(this) ?? s!;
     const began = Date.now();
     let told = "";
-    const beats = s && n ? setInterval(() => { told = soFar(s, this.host.me, n, [{ t: "prompt", content: question }, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
+    const beats = s && n ? setInterval(() => { told = soFar(now(), this.host.me, n, [{ t: "prompt", content: question }, ...(this.conversation?.running() ?? [])], told); }, LIVE_MS) : undefined;
     beats?.unref?.();
     this.pending = "";
     this.changes.begin();
@@ -312,7 +334,7 @@ export class Tab {
     try {
       // A new conversation is named from its first question, before its
       // agent starts: the agent is told its name and its run directory.
-      if (!this.name) this.name = this.host.store.reserve(text);
+      if (!this.name) this.name = this.host.store.reserve(this.title || text);
       const session = await this.ensureSession();
       if (this.stopAsked) {
         this.transcript = addNotice(this.transcript, t(this.host.lang, "stoppedBeforeStart"));
@@ -339,7 +361,7 @@ export class Tab {
       if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
     } finally {
       clearInterval(beats);
-      if (s && n) this.giveTurn(s, n, began);
+      if (s && n) this.giveTurn(now(), n, began);
       this.busy = false;
       this.activity = null;
       clearInterval(this.activityTimer);
@@ -441,12 +463,16 @@ export class Tab {
   }
 
   private toldPython = "";
+  private toldBoard = "";
   private async noteFor(session: AgentSession): Promise<string> {
     const python = await this.host.python(this.folder!);
     const rules = this.sessionNote(session);
     const which = rules || python !== this.toldPython
       ? `[python: ${python}] The Python of this project. Run its code, tests and tools with it (${python} script.py, ${python} -m pytest), never with a bare python or pip.\n` : "";
-    const note = this.tookBack + which + rules;
+    const page = this.hasDashboard() ? join(this.pageDir(), "dashboard.html") : "";
+    const board = page && (rules || page !== this.toldBoard) ? `[dashboard: ${page}] This conversation's dashboard, it exists. "The dashboard" means this page: work on it, make no other.${existsSync(join(dirname(page), "build.py")) ? " build.py beside it writes it." : " No build.py is beside it: find what writes it (README, tools, scripts) before you change it."}\n` : "";
+    const note = this.tookBack + which + board + rules;
+    this.toldBoard = page;
     this.toldPython = python;
     this.tookBack = "";
     return note;
@@ -463,7 +489,7 @@ export class Tab {
       + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
-      + `A dashboard the person wants is one HTML page with its charts and data inside, no server: this conversation's own is ${dirname(pageOf(this.folder!, this.name))}/dashboard.html (if it is not there yet, copy the files of ${starterOf(this.host.ctx)} beside it). Put the data in its build.py and one entry per chart in \`views\` of its page.html (each is a tab and a card of the index; keep the look, and take every example out: a page never shows made-up numbers), then run build.py with the project's Python: it writes dashboard.html, which the panel opens. This conversation has this ONE dashboard: another subject is another tab of it. When the conversation is shared, colleagues see it, and those who may edit change it too: read build.py again before you change it. Asked for graphs without being told of what: look in the working folder (the open file, notebooks, csv, parquet, json...), read the columns, choose the few that say most, draw a line over time, bars per category, a spread, a relation between two, as the data allows, and say in one sentence which files were used. No data found: ask where it is, draw nothing. `
+      + `A dashboard the person wants is one HTML page with its charts and data inside, no server: this conversation's own is ${this.pageDir()}/dashboard.html (if it is not there yet, copy the files of ${starterOf(this.host.ctx)} beside it). Put the data in its build.py and one entry per chart in \`views\` of its page.html (each is a tab and a card of the index; keep the look, and take every example out: a page never shows made-up numbers), then run build.py with the project's Python: it writes dashboard.html, which the panel opens. This conversation has this ONE dashboard: another subject is another tab of it. When the conversation is shared, colleagues see it, and those who may edit change it too: read build.py again before you change it. Asked for graphs without being told of what: look in the working folder (the open file, notebooks, csv, parquet, json...), read the columns, choose the few that say most, draw a line over time, bars per category, a spread, a relation between two, as the data allows, and say in one sentence which files were used. No data found: ask where it is, draw nothing. `
       + `Streamlit or marimo (dashboards/<name>.py) only when the person asks for it by name: the panel starts it, never serve it yourself.\n`
       + `[session "${this.name}"] Run directory, outside the project: ${dir}. `
       + `What serves this session only goes there, never in the project: code that only displays or renders results in ${dir}/tools/, `
@@ -493,8 +519,11 @@ export class Tab {
     const s = this.session!;
     const who = { agent: this.agentSpec(key).id, session: s.sessionId, model };
     try {
-      if (!this.conversation) this.conversation = this.host.store.start({ ...who, school: this.host.schoolId, cwd: folder, name: this.name });
-      else if (!s.resumed) this.conversation.switched(who);
+      if (!this.conversation) {
+        this.conversation = this.host.store.start({ ...who, school: this.host.schoolId, cwd: folder, name: this.name });
+        if (this.title) this.conversation.rename(this.title);
+        if (this.board) this.conversation.dashboardAt(this.board);
+      } else if (!s.resumed) this.conversation.switched(who);
     } catch (e) {
       this.host.log.append(`conversation record not written: ${(e as Error).message}\n`);
     }

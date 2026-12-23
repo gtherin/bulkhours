@@ -39,6 +39,6 @@ test("a session page is shown with its own files, scripts from known CDNs, and n
 
 test("a name in the page's bar cannot end its script", async () => {
   const { barHtml } = await import("../src/core/render.ts");
-  const out = barHtml({ people: "", page: "", css: "" }, "#fff", { people: [{ name: "</script><script>x()", label: "", writes: false, avatar: "" }], add: "", hint: "", fixed: false });
+  const out = barHtml({ people: "", page: "", css: "" }, "#fff", { people: [{ name: "</script><script>x()", label: "", writes: false, avatar: "" }], add: "", hint: "", fixed: false }, "Reload");
   assert.equal(out.match(/<\/script>/g)!.length, 1);
 });

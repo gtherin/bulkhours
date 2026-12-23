@@ -63,7 +63,9 @@ export type Line =
   // What follows was asked by this person, as turn n of a shared chat (together.ts).
   | { t: "turn"; n: number; by: string }
   // This record is a person's side of a chat shared with them to write in.
-  | { t: "shared"; file: string };
+  | { t: "shared"; file: string }
+  // Where its dashboard is, when not where its folder puts it.
+  | { t: "dashboard"; dir: string };
 
 // What the history shows of one conversation.
 // fresh: prepared with its first request, which no agent has run yet.
@@ -139,6 +141,8 @@ export class Conversation {
   moved(cwd: string): void { this.write({ t: "folder", cwd }); }
 
   named(name: string): void { this.write({ t: "name", name }); }
+
+  dashboardAt(dir: string): void { this.write({ t: "dashboard", dir }); }
 
   asked(n: number, by: string): void { this.write({ t: "turn", n, by }); }
 
@@ -354,7 +358,7 @@ export class ConversationStore {
     let questions = 0;
     let pending = false;      // its last request has no answer and no end
     let started = false;      // an agent has answered something in it
-    let turn = 0, by = "", shared = "";
+    let turn = 0, by = "", shared = "", board = "";
     for (const l of parsed(file, more)) {
       if (l.t === "header") {
         header = { agent: l.agent, session: l.session, model: l.model, school: l.school, cwd: l.cwd,
@@ -367,6 +371,7 @@ export class ConversationStore {
       else if (l.t === "title") title = l.title;
       else if (l.t === "turn") { turn = l.n; by = l.by; }
       else if (l.t === "shared") shared = l.file;
+      else if (l.t === "dashboard") board = l.dir;
       else if (l.t === "prompt") {
         const text = promptText(l.content);
         if (!questions++ && !title) title = firstLine(text);
@@ -375,7 +380,7 @@ export class ConversationStore {
       } else if (l.t === "update") { transcript = applyUpdate(transcript, l.update); pending = false; started = true; }
       else if (l.t === "stop") { pending = false; started = true; }
     }
-    return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, conversation: new Conversation(file) } : undefined;
+    return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, board, conversation: new Conversation(file) } : undefined;
   }
 
   // The project's conversations that hold at least one question, newest first.
@@ -421,9 +426,25 @@ function* lines(file: string): Generator<string> {
 export type Opened = { header: Header; transcript: Transcript; title: string; name: string; questions: number;
   pending: boolean; started: boolean; conversation: Conversation;
   // A chat several write in: its last turn and who asked, and the shared file it follows.
-  turn: number; by: string; shared: string };
+  turn: number; by: string; shared: string;
+  board: string };
 
+// A turn written twice (1.4.0, one chat open in two windows) is read once: the
+// first, a question no answer followed, gives way to the same turn after it.
 function* parsed(file: string, more: Line[] = []): Generator<Line> {
+  let held: Line[] = [];
+  for (const l of written(file, more)) {
+    const first = held[0];
+    if (l.t === "turn") {
+      if (!(first?.t === "turn" && first.n === l.n && first.by === l.by)) yield* held;
+      held = [l];
+    } else if (first && (l.t === "prompt" || l.t === "stop")) held.push(l);
+    else { yield* held; held = []; yield l; }
+  }
+  yield* held;
+}
+
+function* written(file: string, more: Line[]): Generator<Line> {
   for (const raw of lines(file)) {
     if (!raw.trim()) continue;
     let l: Line;
