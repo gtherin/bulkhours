@@ -2,7 +2,7 @@
   "name": "bulkhours",
   "displayName": "BulkHours",
   "description": "A coding assistant for students: chat with an agent that reads and edits your workspace, on your school's credits.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "gateka",
   "license": "MIT",
   "repository": {
@@ -139,17 +139,12 @@
         {
           "command": "bulkhours.dashboard",
           "when": "view == bulkhours.chat",
-          "group": "navigation@3"
+          "group": "1_conversation@3"
         },
         {
           "command": "bulkhours.links",
           "when": "view == bulkhours.chat && bulkhours.hasLinks",
           "group": "navigation@4"
-        },
-        {
-          "command": "bulkhours.history",
-          "when": "view == bulkhours.chat",
-          "group": "1_conversation@1"
         },
         {
           "command": "bulkhours.rename",

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { EVERYONE, groupsOf, loginOf, reach, refresh, share, sharesIn, unshare, withoutKeys } from "../src/core/sharing.ts";
+import { EVERYONE, groupsOf, loginOf, put, reach, refresh, share, sharesIn, unshare, withoutKeys } from "../src/core/sharing.ts";
 
 const { uid, gid } = userInfo();
 const me = { username: "ann", uid }, ben = { username: "ben", uid: uid + 1 }, cat = { username: "cat", uid: uid + 2 };
@@ -17,6 +17,16 @@ function hub(members = "ann,ben,cat") {
   writeFileSync(page.file, "one");
   return { home, page, groups: (who = me) => groupsOf(home, who, home), seen: (who: typeof me) => sharesIn(groupsOf(home, who, home), who, home) };
 }
+
+test("a write in a shared folder never follows what a colleague put there, and leaves nothing behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "put-")), mine = join(dir, "mine"), to = join(dir, "0001.jsonl");
+  writeFileSync(mine, "private");
+  symlinkSync(mine, to);
+  symlinkSync(mine, `${to}.${process.pid}.tmp`);
+  put(to, "shared");
+  assert.deepEqual([readFileSync(mine, "utf8"), readFileSync(to, "utf8"), (statSync(to).mode & 0o777).toString(8)], ["private", "shared", "640"]);
+  assert.equal(readdirSync(dir).filter((f) => f.endsWith(".tmp")).length, 1, "only the planted one");
+});
 
 test("a group is offered with its other members; alone in it, or no shared folder, there is none", () => {
   assert.deepEqual(hub().groups().map((g) => [g.name, g.people]), [["research", ["ben", "cat"]]]);
