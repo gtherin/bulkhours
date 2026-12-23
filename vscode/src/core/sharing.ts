@@ -15,8 +15,8 @@ export type Me = { username: string; uid: number };
 export type Group = { name: string; dir: string; people: string[] };
 export type Kind = "dashboard" | "chat";
 export type Item = { kind: Kind; name: string; file: string };
-export type Share = { kind: Kind; name: string; owner: string; mine: boolean; group: string; file: string; people: string[]; source: string };
-type Card = { v: 1; name: string; people: string[]; source: string };
+export type Share = { kind: Kind; name: string; owner: string; mine: boolean; group: string; file: string; people: string[]; writers: string[]; source: string };
+type Card = { v: 1; name: string; people: string[]; writers?: string[]; source: string };
 
 export const EVERYONE = "*";
 const PLACES: Record<Kind, { dir: string; ext: string }> = { dashboard: { dir: "shared-dashboards", ext: "html" }, chat: { dir: "shared-chats", ext: "jsonl" } };
@@ -34,7 +34,7 @@ export const withoutKeys = (text: string): string => SECRETS.reduce((s, [shape, 
 
 const contentOf = (kind: Kind, source: string): string | Buffer => (kind === "chat" ? withoutKeys(readFileSync(source, "utf8")) : readFileSync(source));
 
-const table = (file: string): string[][] => {
+export const table = (file: string): string[][] => {
   try { return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => l.split(":")); } catch { return []; }
 };
 
@@ -94,14 +94,14 @@ export function groupsOf(home: string, me: Me, etc = "/etc"): Group[] {
 function read(group: Group, kind: Kind, dir: string, me: Me, accounts: string[][]): Share[] {
   try {
     const at = join(group.dir, PLACES[kind].dir, dir), card = join(at, "share.json");
-    const { name, people, source } = JSON.parse(readFileSync(card, "utf8")) as Card;
+    const { name, people, writers = [], source } = JSON.parse(readFileSync(card, "utf8")) as Card;
     const file = join(at, `${slug(name)}.${PLACES[kind].ext}`);
     const owners = [lstatSync(at), lstatSync(card), lstatSync(file)];
     if (!owners[1].isFile() || !owners[2].isFile() || new Set(owners.map((o) => o.uid)).size > 1) return [];
     const { uid } = owners[0], mine = uid === me.uid;
     const owner = mine ? me.username : accounts.find((a) => Number(a[2]) === uid)?.[0];
-    if (!owner || !Array.isArray(people) || !people.every((p) => typeof p === "string")) return [];
-    return [{ kind, name: String(name), owner, mine, group: group.name, file, people, source: String(source) }];
+    if (!owner || !Array.isArray(people) || !Array.isArray(writers) || ![...people, ...writers].every((p) => typeof p === "string")) return [];
+    return [{ kind, name: String(name), owner, mine, group: group.name, file, people, writers, source: String(source) }];
   } catch { return []; }
 }
 
@@ -117,14 +117,17 @@ export function sharesIn(groups: Group[], me: Me, etc = "/etc"): Share[] {
 
 // Whole or not at all: a reader never opens half a file.
 // Written, not copied: copyFile keeps the original's group, which shuts readers out.
-function put(file: string, content: string | Buffer): void {
+export function put(file: string, content: string | Buffer): void {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, content, { mode: 0o640 });
   chmodSync(tmp, 0o640);
   renameSync(tmp, file);
 }
 
-export function share(group: Group, me: Me, item: Item, people: string[]): void {
+// Where those who may write put their turns (together.ts).
+export const turnsDir = (s: { file: string }): string => join(dirname(s.file), "turns");
+
+export function share(group: Group, me: Me, item: Item, people: string[], writers: string[] = []): void {
   const { dir, ext } = PLACES[item.kind], place = join(group.dir, dir);
   if (!existsSync(place)) { mkdirSync(place); chmodSync(place, 0o3770); }
   const known = sharesIn([group], me).find((s) => s.mine && s.source === item.file);
@@ -137,7 +140,10 @@ export function share(group: Group, me: Me, item: Item, people: string[]): void 
   const file = join(at, `${slug(item.name)}.${ext}`);
   put(file, contentOf(item.kind, item.file));
   if (known && known.file !== file) unlinkSync(known.file);      // renamed since
-  const card: Card = { v: 1, name: item.name, people, source: item.file };
+  const turns = turnsDir({ file });
+  if (writers.length && !existsSync(turns)) mkdirSync(turns);
+  if (existsSync(turns)) chmodSync(turns, writers.length ? 0o3770 : 0o2750);
+  const card: Card = { v: 1, name: item.name, people, writers, source: item.file };
   put(join(at, "share.json"), JSON.stringify(card));
 }
 
@@ -146,6 +152,8 @@ export function unshare(s: Share): void {
   const dir = dirname(s.file);
   unlinkSync(join(dir, "share.json"));
   unlinkSync(s.file);
+  const turns = turnsDir(s);
+  if (existsSync(turns)) { readdirSync(turns).forEach((f) => unlinkSync(join(turns, f))); rmdirSync(turns); }
   rmdirSync(dir);
 }
 

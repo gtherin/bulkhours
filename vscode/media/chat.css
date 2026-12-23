@@ -59,6 +59,7 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 #folder > button.none { border-style: dashed; color: var(--muted); }
 #folder > button:hover, #folder .dash:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 #folder > button.on { border-color: var(--accent); color: var(--accent); }
+#joined { padding: 1px 9px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); }
 #folder .dash { gap: 0; }
 #folder .dash i { font-style: normal; font-size: .8em; color: var(--muted); }
 #folder .dash.running i { color: var(--accent); }
@@ -97,6 +98,7 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 .msg p:last-child { margin-bottom: 0; }
 .msg.user { align-self: flex-end; max-width: 88%; padding: 7px 12px; border-radius: var(--radius) var(--radius) 4px var(--radius);
   background: var(--surface); border: 1px solid var(--line); }
+.msg.user .who { margin-bottom: 2px; font-size: .85em; font-weight: 600; color: var(--accent); }
 .msg.user .imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .msg.user .imgs img { max-width: 180px; max-height: 120px; border-radius: var(--radius-sm); display: block; }
 .msg.agent pre, .tool pre { margin: 8px 0; padding: 8px 10px; border-radius: var(--radius-sm); overflow-x: auto;
@@ -138,6 +140,7 @@ a { color: var(--vscode-textLink-foreground); }
 .pending p.after { margin: 8px 0 0; font-size: .9em; }
 .pending button { font: inherit; cursor: pointer; color: var(--vscode-button-foreground); background: var(--accent); border: 0;
   border-radius: 999px; padding: 5px 16px; }
+.pending button.second { color: var(--vscode-foreground); background: var(--surface); outline: 1px solid var(--line); }
 .welcome .or { margin: 12px 0 0; font-size: .92em; }
 .suggest { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .suggest button { max-width: 100%; color: var(--vscode-foreground); background: var(--surface); border: 1px solid var(--line);

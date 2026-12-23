@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 — 2026-12-23
+
+- A shared chat can be written in too: when you share, tick who may write. One person asks at a time, each with
+  their own assistant, account, permissions and budget; every message says who asked.
+- Whoever is invited to write is told first that everyone in the chat reads what they ask and what their assistant
+  answers. Taking the right back, or ending the sharing, keeps what was said.
+
 ## 0.1.55 — 2026-12-23
 
 - + beside your picture shares the whole chat, to read, with people of your Forgejo teams, picked by name. The question before says that everything goes, folded output and what is said later included; while it lasts the chat says "Shared with …". What looks like a key is taken out.

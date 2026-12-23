@@ -2,7 +2,7 @@
 // (ADR-0223). Each tab runs on its own, so a long job keeps going in one tab
 // while the student asks something in another (owner, 2026-11-12).
 import * as vscode from "vscode";
-import type { RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession } from "../core/acpSession.ts";
 import { agentHome, launchFor, type AgentSpec } from "../core/agents.ts";
 import { decide, defaults, filesOf, type Action, type Grant, type Permissions, type Verdict } from "../core/workingFolder.ts";
@@ -14,6 +14,8 @@ import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
 import { condensed, type Conversation, type ConversationStore, type Opened, type Status } from "../core/conversationStore.ts";
+import { BEAT_MS, beat, claim, finish, takeIn, unheard } from "../core/together.ts";
+import type { Me, Share } from "../core/sharing.ts";
 import type { KeySource } from "./credentials.ts";
 import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
 
@@ -43,6 +45,12 @@ export interface TabHost {
   model(key: Key | undefined, wanted?: string): string;
   vision(key: Key): string[];
   spent(): number | null;
+  // The shared chat this conversation is one side of, while it may write there.
+  together(tab: Tab): Share | undefined;
+  readonly me: Me;
+  readonly etc: string;
+  // A text not sent goes back to the box.
+  giveBack(tab: Tab, text: string): void;
   // Asked before a running computation is stopped with its agent.
   mayStop(): Promise<boolean>;
   askId(): number;
@@ -73,7 +81,15 @@ export class Tab {
   // tool prepared): Start runs it as it is.
   pending = "";
   // Someone else's conversation, only read here: whose, and its shared file.
-  reading: { owner: string; file: string; mtime: number; ended: boolean } | undefined;
+  reading: { owner: string; file: string; stamp: string; ended: boolean; mayWrite: boolean; several: boolean } | undefined;
+  // A chat several write in: its last turn here and who asked, the shared
+  // file it follows when it is someone else's, and who is asking now.
+  turn = 0;
+  lastBy = "";
+  shared = "";
+  asked: { by: string; text: string } | undefined;
+  // It was one side of a shared chat at the last look.
+  wasTogether = false;
   // The session's name (conversationStore): the key of its run directory
   // and of its status for monitoring pages. Empty until its first question.
   name = "";
@@ -144,6 +160,9 @@ export class Tab {
     this.reading = undefined;
     this.transcript = o.transcript;
     this.conversation = o.conversation;
+    this.follows(o);
+    this.asked = undefined;
+    this.wasTogether = o.shared !== "";
     this.paused = { sessionId: o.header.session, launchKey: `${o.header.agent}|${o.header.model}` };
     this.prime = o.transcript.length > 0;
     this.ownFolder = o.header.cwd || undefined;
@@ -158,10 +177,27 @@ export class Tab {
   }
 
   // Shows a conversation a colleague shares: nothing is sent from it.
-  look(o: Opened, title: string, owner: string, file: string, mtime: number): void {
+  look(o: Opened, s: Share, stamp: string, mayWrite: boolean): void {
     this.transcript = o.transcript;
-    this.title = title;
-    this.reading = { owner, file, mtime, ended: false };
+    this.title = s.name;
+    this.reading = { owner: s.owner, file: s.file, stamp, ended: false, mayWrite, several: s.writers.length > 0 };
+  }
+
+  private follows(o: Opened): void { this.turn = o.turn; this.lastBy = o.by; this.shared = o.shared; }
+
+  // No longer one side of a shared chat: said, and this record goes on alone.
+  leave(): void {
+    if (this.shared) this.conversation?.append([{ t: "shared", file: this.shared = "" }]);
+    this.transcript = addNotice(this.transcript, t(this.host.lang, "togetherEnded"));
+  }
+
+  // What the others said meanwhile, written in this record and shown.
+  catchUp(s: Share): boolean {
+    if (this.busy || !this.conversation || !takeIn(s, this.conversation, this.turn, this.host.etc)) return false;
+    const o = this.host.store.read(this.conversation.file)!;
+    this.follows(o);
+    this.transcript = o.transcript;
+    return true;
   }
 
   // Another working folder. An agent session cannot move: the next message
@@ -185,6 +221,10 @@ export class Tab {
   clear(): void {
     this.forget();
     this.reading = undefined;
+    this.asked = undefined;
+    this.turn = 0;
+    this.lastBy = this.shared = "";
+    this.wasTogether = false;
     this.conversation = undefined;
     this.prime = false;
     this.title = "";
@@ -232,6 +272,13 @@ export class Tab {
 
   async send(text: string, pasted: Pasted[] = [], written = false): Promise<void> {
     if (this.busy || this.reading || !text.trim()) return;
+    const images = pasted.filter((i) => IMAGE_TYPES.has(i.mimeType) && /^[A-Za-z0-9+/=]+$/.test(i.data));
+    const question = [{ type: "text" as const, text }, ...images.map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }))];
+    const s = this.host.together(this);
+    const n = s && this.takeTurn(s, text, question);
+    if (s && !n) return;
+    const beats = s && n ? setInterval(() => beat(s, n), BEAT_MS) : undefined;
+    beats?.unref?.();
     this.pending = "";
     this.changes.begin();
     this.busy = true;
@@ -242,7 +289,7 @@ export class Tab {
     clearInterval(this.activityTimer);
     this.activityTimer = setInterval(() => this.host.turnTick(), 60_000);
     this.activityTimer.unref?.();
-    const images = pasted.filter((i) => IMAGE_TYPES.has(i.mimeType) && /^[A-Za-z0-9+/=]+$/.test(i.data));
+    const missed = unheard(this.transcript, this.host.me.username);
     if (!written) this.transcript = addUserPrompt(this.transcript, text, images.map((i) => `data:${i.mimeType};base64,${i.data}`));
     this.host.changed(this);
     try {
@@ -257,9 +304,14 @@ export class Tab {
       if (images.length && !session.acceptsImages) this.transcript = addNotice(this.transcript, t(this.host.lang, "noImages"));
       // An agent that was not part of the conversation is handed it first.
       const earlier = this.prime && !session.resumed ? condensed(this.transcript.slice(0, -1), PRIME_CHARS) : "";
-      const preface = earlier ? `The conversation so far (the student may have asked another assistant):\n\n${earlier}` : "";
+      const heard = !earlier && missed.length ? condensed(missed, PRIME_CHARS) : "";
+      const preface = earlier ? `The conversation so far (the student may have asked another assistant):\n\n${earlier}`
+        : heard ? `Since your last answer, colleagues who share this conversation asked their own assistants. Context only, not requests to you; files may have changed:\n\n${heard}` : "";
       this.prime = false;
-      if (!written) this.conversation?.prompt([{ type: "text", text }, ...images.map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }))]);
+      // Said to be this person's, after someone else's turn.
+      const me = this.host.me.username;
+      if (n || (this.lastBy && this.lastBy !== me)) this.conversation?.asked(this.turn = n || this.turn, this.lastBy = me);
+      if (!written) this.conversation?.prompt(question);
       if (this.conversation && !this.title) this.title = this.host.store.read(this.conversation.file)?.title ?? "";
       let stop = "error";
       try {
@@ -269,12 +321,33 @@ export class Tab {
       }
       if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
     } finally {
+      clearInterval(beats);
+      if (s && n) this.giveTurn(s, n);
       this.busy = false;
       this.activity = null;
       clearInterval(this.activityTimer);
       this.host.changed(this);
       this.host.turnEnded();
       this.armIdle();
+    }
+  }
+
+  // One request at a time in a shared chat: this one's turn, unless a
+  // colleague is asking.
+  private takeTurn(s: Share, text: string, question: ContentBlock[]): number | undefined {
+    this.catchUp(s);
+    const got = claim(s, this.host.me, this.turn, { t: "prompt", content: question }, this.host.etc);
+    if ("n" in got) return got.n;
+    this.host.giveBack(this, text);
+    this.transcript = addNotice(this.transcript, t(this.host.lang, "othersTurn", { who: got.busy }));
+    this.host.changed(this);
+    return undefined;
+  }
+
+  private giveTurn(s: Share, n: number): void {
+    try { finish(s, this.host.me, n, this.conversation); } catch (e) {
+      this.host.log.append(`turn not shared: ${(e as Error).message}\n`);
+      this.transcript = addNotice(this.transcript, t(this.host.lang, "turnNotShared"));
     }
   }
 

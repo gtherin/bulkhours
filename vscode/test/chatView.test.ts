@@ -1010,7 +1010,7 @@ test("a whole chat is shared: said before and all along; a colleague reads it as
     await p.send({ type: "ready" });
     assert.equal(p.last().canShareChat, false, "nothing said, nothing to share");
     await p.send({ type: "send", text: "hello there" });
-    pickFrom = (items, o) => (o.canPickMany ? items.filter((i: any) => i.who === "carla") : items[0]);
+    pickFrom = (items, o) => (/also write/.test(o.title) ? [] : items.filter((i: any) => i.who === "carla"));
     await p.send({ type: "share", what: "chat" });
     assert.match(warned.at(-1)!, /EVERYTHING in this chat with carla/);
     assert.equal(p.last().sharedWith, "carla");
@@ -1021,12 +1021,12 @@ test("a whole chat is shared: said before and all along; a colleague reads it as
 
     // Read by carla: what her own panel would list.
     const c = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", join(home, "p")]]) });
-    const seen = { kind: "chat", name: "hello there", owner: "guillaume", mine: false, group: "research", file, people: ["carla"], source: "" };
+    const seen = { kind: "chat", name: "hello there", owner: "guillaume", mine: false, group: "research", file, people: ["carla"], writers: [], source: "" };
     let shares = [seen];
     (c.view as any).sharedNow = () => ({ groups: [], shares });
     await c.send({ type: "ready" });
     await c.send({ type: "openShared", file });
-    assert.deepEqual(c.last().reading, { owner: "guillaume", ended: false });
+    assert.deepEqual(c.last().reading, { owner: "guillaume", ended: false, mayWrite: false, several: false });
     const count = c.last().transcript.length;
     await c.send({ type: "send", text: "not mine to write in" });
     await c.send({ type: "clear" });
@@ -1045,6 +1045,82 @@ test("a whole chat is shared: said before and all along; a colleague reads it as
     shares = [];
     c.view.follow();
     await eventually(() => c.last().reading?.ended === true);
+  } finally { process.env.HOME = was; pickFrom = () => undefined; }
+});
+
+test("two people write in one chat: one at a time, each named, each agent told what the other's heard; the end is said and nothing is lost", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bh-home-")), was = process.env.HOME, uid = statSync(home).uid;
+  mkdirSync(join(home, "p")); mkdirSync(join(home, "shared/research"), { recursive: true });
+  writeFileSync(join(home, "group"), `research:x:${statSync(home).gid}:ann,carla,simon\n`);
+  writeFileSync(join(home, "passwd"), `ann:x:${uid}:1::/:/bin/sh\ncarla:x:${uid}:1::/:/bin/sh\n`);
+  process.env.HOME = home;
+  try {
+    const person = (username: string, id: number) => {
+      const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", join(home, "p")]]) });
+      p.view.etc = home; p.view.me = { username, uid: id };
+      return p;
+    };
+    const ask = async (p: any, text: string) => { await p.send({ type: "send", text }); };
+    const p = person("ann", uid);
+    await p.send({ type: "ready" });
+    await ask(p, "from ann");
+    let writers = ["carla"];
+    pickFrom = (items, o) => (/also write/.test(o.title) ? items.filter((i: any) => writers.includes(i.who)) : items.filter((i: any) => ["carla", "simon"].includes(i.who)));
+    await p.send({ type: "share", what: "chat" });
+    assert.match(p.last().sharedWith, /carla \(can write\), simon/);
+
+    const c = person("carla", uid + 1);
+    await c.send({ type: "ready" });
+    await c.send({ type: "openShared", file: c.last().shared[0].file });
+    assert.equal(c.last().reading.mayWrite, true);
+    await c.send({ type: "joinShared" });
+    assert.match(warned.at(-1)!, /Write in ann's chat\?/);
+    assert.deepEqual([c.last().reading, c.last().joined, c.last().canShareChat], [null, "ann", false]);
+    await ask(c, "from carla");
+    const who = (q: any) => q.last().transcript.filter((e: any) => e.kind === "user").map((e: any) => [e.by ?? "", e.text]);
+    p.view.follow();
+    await eventually(() => who(p).length === 2);
+    assert.deepEqual(who(p), [["", "from ann"], ["carla", "from carla"]]);
+    assert.match(JSON.stringify(p.last().transcript), /you said: The conversation so far/, "her agent was handed the chat");
+
+    await ask(p, "ann again");
+    assert.match(p.last().transcript.at(-1).text, /colleagues who share this conversation.*from carla/s);
+    c.view.follow();
+    await eventually(() => who(c).length === 3);
+    assert.deepEqual(who(c), [["ann", "from ann"], ["carla", "from carla"], ["ann", "ann again"]]);
+
+    // Ann is asking: carla's question waits, and comes back to her box.
+    const place = join(home, "shared/research/shared-chats"), turns = join(place, readdirSync(place)[0], "turns");
+    writeFileSync(join(turns, "0009.jsonl"), '{"t":"by","by":"ann"}\n{"t":"prompt","content":[{"type":"text","text":"slow one"}]}\n');
+    c.view.follow();
+    await eventually(() => c.last().asked?.text === "slow one");
+    await ask(c, "me too");
+    assert.deepEqual([who(c).length, c.posted.filter((m: any) => m.type === "insert").at(-1)?.text], [3, "me too"]);
+    writeFileSync(join(turns, "0009.jsonl"), '{"t":"by","by":"ann"}\n{"t":"prompt","content":[{"type":"text","text":"slow one"}]}\n{"t":"stop","reason":"end_turn"}\n');
+    // Someone who was not invited to write is not read.
+    writeFileSync(join(home, "passwd"), `ann:x:${uid}:1::/:/bin/sh\ncarla:x:${uid}:1::/:/bin/sh\nsimon:x:${uid}:1::/:/bin/sh\n`);
+    writeFileSync(join(turns, "0010.jsonl"), '{"t":"by","by":"simon"}\n{"t":"prompt","content":[{"type":"text","text":"let me in"}]}\n{"t":"stop","reason":"end_turn"}\n');
+    await ask(c, "last of carla");
+    assert.deepEqual(who(c).slice(3), [["ann", "slow one"], ["", "last of carla"]]);
+
+    // Her right is taken back: what she said stays, what she says next is hers.
+    writers = [];
+    await p.send({ type: "share", what: "chat" });
+    assert.ok(who(p).some(([, x]: string[]) => x === "last of carla"));
+    assert.doesNotMatch(p.last().sharedWith, /can write/);
+    c.view.follow();
+    await eventually(() => c.last().transcript.some((e: any) => /no longer write/.test(e.text ?? "")));
+    await ask(c, "private now");
+    p.view.follow();
+    assert.doesNotMatch(JSON.stringify(readdirSync(turns).map((f) => readFileSync(join(turns, f), "utf8"))), /private now/);
+    const s = person("simon", uid + 2);
+    await s.send({ type: "ready" });
+    await s.send({ type: "openShared", file: s.last().shared[0].file });
+    assert.match(JSON.stringify(s.last().transcript), /last of carla/);
+    assert.equal(s.last().reading.mayWrite, false);
+    pickFrom = () => [];
+    await p.send({ type: "share", what: "chat" });
+    assert.deepEqual(readdirSync(place), []);
   } finally { process.env.HOME = was; pickFrom = () => undefined; }
 });
 
