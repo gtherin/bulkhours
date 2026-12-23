@@ -57,8 +57,9 @@ mock.module("vscode", {
 
 // The page viewer is VS Code's (a webview panel): here, what it was asked to show.
 const pages: string[] = [];
+let sharing: any;          // what a page asks: who it is shared with, and to change it
 const links: string[] = [];
-mock.module("../src/vscode/renderEditor.ts", { namedExports: { showPage: (file: string) => { pages.push(file); },
+mock.module("../src/vscode/renderEditor.ts", { namedExports: { showPage: (file: string, _lang: string, s: any) => { pages.push(file); sharing = s; }, tellPages: () => {},
   showLink: async (url: string) => { links.push(url); } } });
 
 const { ChatView } = await import("../src/vscode/chatView.ts");
@@ -292,7 +293,7 @@ test("a French panel speaks French, words and messages alike", async () => {
 
 test("a school name cannot break out of the panel's data", () => {
   const p = panel(true, "en", "</script><script>alert(1)</script>");
-  assert.equal(p.webview.html.match(/<\/script>/g)!.length, 3, "only the data block and the two panel scripts close");
+  assert.equal(p.webview.html.match(/<\/script>/g)!.length, 4, "only the data block and the three panel scripts close");
 });
 
 
@@ -993,9 +994,17 @@ test("a page is shared with who was ticked, after a warning; nobody ticked ends 
     const [dir] = readdirSync(place);
     assert.deepEqual(JSON.parse(readFileSync(join(place, dir, "share.json"), "utf8")).people, ["carla"]);
     assert.deepEqual(p.last().shared, [], "one's own is not listed as received");
+    // From the page itself: the same people, the same question.
+    const file = join(project, "dashboards/ports.html");
+    await p.send({ type: "dashboard", file });
+    assert.deepEqual(sharing.of(file).people.map((x: any) => [x.name, x.writes]), [["carla", false]]);
+    assert.deepEqual([sharing.of(file).add, sharing.of(file).fixed], ["Share a dashboard", false]);
+    who = ["carla", "simon"];
+    await sharing.ask(file, "ports");
+    assert.deepEqual(sharing.of(file).people.map((x: any) => x.name), ["carla", "simon"]);
     who = [];
-    await p.send({ type: "share", what: "page" });
-    assert.deepEqual(readdirSync(place), []);
+    await sharing.ask(file, "ports");
+    assert.deepEqual([readdirSync(place), sharing.of(file).people], [[], []]);
   } finally { process.env.HOME = was; pickFrom = () => undefined; confirmAnswer = "yes"; }
 });
 
@@ -1071,12 +1080,15 @@ test("two people write in one chat: one at a time, each named, each agent told w
 
     const c = person("carla", uid + 1);
     await c.send({ type: "ready" });
+    assert.deepEqual([p.view.chats().mine[0].people, p.view.chats().theirs], ["carla (can write), simon", []]);
+    assert.deepEqual(c.view.chats().theirs.map((x: any) => [x.owner, x.writes]), [["ann", true]]);
     await c.send({ type: "openShared", file: c.last().shared[0].file });
     assert.deepEqual(c.last().sharedWith.map((x: any) => [x.name, x.writes]), [["ann", true], ["simon", false]], "whose it is, and who else is in it");
     assert.deepEqual([c.last().theirs, c.last().shared], [true, []], "open: no longer listed");
     assert.equal(c.last().reading.mayWrite, true);
     await c.send({ type: "joinShared" });
     assert.match(warned.at(-1)!, /Write in ann's chat\?/);
+    assert.deepEqual([c.view.chats().theirs.length, c.view.chats().mine.some((x: any) => x.file === (c.view as any).active.conversation.file)], [1, false], "joined: listed once");
     assert.deepEqual([c.last().reading, c.last().theirs, c.last().canShareChat], [null, true, false]);
     await ask(c, "from carla");
     const who = (q: any) => q.last().transcript.filter((e: any) => e.kind === "user").map((e: any) => [e.by ?? "", e.text]);

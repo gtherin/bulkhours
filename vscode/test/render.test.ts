@@ -34,4 +34,11 @@ test("a session page is shown with its own files, scripts from known CDNs, and n
   assert.match(out, /img-src vscode-res: data: blob:;/);
   assert.doesNotMatch(out, /img-src[^;]*https:/, "no picture from anywhere: a picture address can carry data out");
   assert.match(pageHtml("<p>bare</p>", "b/", "c:"), /^<meta http-equiv/);
+  assert.match(pageHtml("<head><script>its()</script></head>", "b/", "c:", "<script>bar()</script>"), /<base href="b\/"><script>bar\(\)<\/script><script>its\(\)/, "the bar runs first: only it can speak to VS Code");
+});
+
+test("a name in the page's bar cannot end its script", async () => {
+  const { barHtml } = await import("../src/core/render.ts");
+  const out = barHtml({ people: "", page: "", css: "" }, "#fff", { people: [{ name: "</script><script>x()", label: "", writes: false, avatar: "" }], add: "", hint: "", fixed: false });
+  assert.equal(out.match(/<\/script>/g)!.length, 1);
 });

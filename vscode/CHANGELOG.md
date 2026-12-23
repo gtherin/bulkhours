@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — 2026-12-23
+
+- A dashboard's page has the chat's own + and pictures at its top right: share it, see who reads it, change or stop, from the page.
+- + opens a list: a new chat, your chats with who is in them, and those shared with you with whose they are. It takes the place of the clock; "All chats" in the ⋯ menu opens the same list.
+
 ## 1.1.1 — 2026-12-23
 
 - Who a chat is shared with shows beside your picture: their picture, with a pen if they may write, an eye if they only read. Click one to change or stop.

@@ -1,6 +1,6 @@
 {
   "view.assistant": "Assistant",
-  "command.newChat": "New chat",
+  "command.newChat": "New chat, or open one",
   "command.signIn": "Sign in",
   "command.signOut": "Sign out",
   "command.pickAgent": "Choose the agent",

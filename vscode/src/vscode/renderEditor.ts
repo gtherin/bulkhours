@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { t, type Lang } from "../core/i18n.ts";
 import { pythonFor } from "./python.ts";
-import { isMarimo, marimoCandidates, pageHtml, showable } from "../core/render.ts";
+import { barHtml, isMarimo, marimoCandidates, pageHtml, showable, type PageState } from "../core/render.ts";
 
 const EXPORT_TIMEOUT_MS = 15 * 60_000;
 
@@ -26,15 +26,31 @@ function run(cmd: string, args: string[], cwd: string): Promise<Result & { missi
 // A session's page (<run directory>/renders/x.html) in a tab beside the code,
 // shown again when the file changes. One tab per page.
 const open = new Map<string, vscode.WebviewPanel>();
-export function showPage(file: string, lang: Lang, title = basename(file)): void {
+// Who a page is shared with, and the question that changes it: the chat's own.
+export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; ask: (file: string, name: string) => Promise<void> };
+const told = new Map<string, string>();
+export function tellPages(sharing: PageSharing): void {
+  for (const [file, panel] of open) {
+    const state = sharing.of(file), now = JSON.stringify(state);
+    if (told.get(file) === now) continue;
+    told.set(file, now);
+    void panel.webview.postMessage({ type: "people", state });
+  }
+}
+
+export function showPage(file: string, lang: Lang, sharing: PageSharing, title = basename(file)): void {
   const existing = open.get(file);
   if (existing) { existing.reveal(undefined, true); return; }
   const dir = vscode.Uri.file(dirname(file));
   const panel = vscode.window.createWebviewPanel("gateka.page", title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
     { enableScripts: true, localResourceRoots: [dir], retainContextWhenHidden: true });
+  const asset = (name: string) => readFileSync(join(sharing.media, name), "utf8");
+  const parts = { people: asset("people.js"), page: asset("page.js"), css: asset("people.css") };
   const draw = (): void => {
     try {
-      panel.webview.html = pageHtml(readFileSync(file, "utf8"), `${panel.webview.asWebviewUri(dir).toString()}/`, panel.webview.cspSource);
+      const state = sharing.of(file);
+      told.set(file, JSON.stringify(state));
+      panel.webview.html = pageHtml(readFileSync(file, "utf8"), `${panel.webview.asWebviewUri(dir).toString()}/`, panel.webview.cspSource, barHtml(parts, sharing.accent, state));
     } catch (e) {
       panel.webview.html = `<body><pre>${t(lang, "renderUnreadable", { message: (e as Error).message }).replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</pre>`;
     }
@@ -43,7 +59,8 @@ export function showPage(file: string, lang: Lang, title = basename(file)): void
   watcher.onDidChange(draw);
   watcher.onDidCreate(draw);          // replaced whole, as a shared page is
   open.set(file, panel);
-  panel.onDidDispose(() => { watcher.dispose(); open.delete(file); });
+  panel.webview.onDidReceiveMessage((m) => { if (m?.type === "share") void sharing.ask(file, title.replace(/\.html?$/i, "")); });
+  panel.onDidDispose(() => { watcher.dispose(); open.delete(file); told.delete(file); });
   draw();
 }
 
