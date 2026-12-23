@@ -90,13 +90,19 @@ agent({ name: "fake-agent" })
       // As dsh does (measured 2026-12-23): the call is described in an
       // update, and the permission request names only its id.
       const toolCallId = `e${nextId++}`;
-      const rawInput = verb === "edit" ? { file_path: path, content: "x", sandbox_permissions: "workspace-write" }
+      const rawInput = verb === "edit" ? { file_path: path.split("=")[0], content: "x", sandbox_permissions: "workspace-write" }
         : { command: text.slice(verb.length + 1), sandbox_permissions: verb === "full" ? "danger-full-access" : "workspace-write" };
       await client.notify(methods.client.session.update, { sessionId: params.sessionId,
         update: { sessionUpdate: "tool_call", toolCallId, title: verb === "edit" ? "write" : "bash", kind: "other", status: "in_progress", rawInput } });
       const r = await client.request(methods.client.session.requestPermission, { sessionId: params.sessionId, toolCall: { toolCallId },
         options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }, { optionId: "reject-once", name: "Reject", kind: "reject_once" }] });
+      // "edit <file>=<text>": written by the agent itself, as dsh does.
+      const [file, content] = path.split("=");
+      if (verb === "edit" && content && r.outcome.outcome === "selected" && r.outcome.optionId === "allow-once") writeFileSync(file, content);
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } });
       await say(client, params.sessionId, r.outcome.outcome === "selected" ? r.outcome.optionId : "cancelled");
+    } else if (verb === "note") {
+      await say(client, params.sessionId, params.prompt.slice(1).map((b: any) => b.text ?? "").join(""));
     } else if (verb === "job") {
       // A computation left running after the answer, as dsh's background jobs.
       spawn("sleep", [path], { stdio: "ignore" });

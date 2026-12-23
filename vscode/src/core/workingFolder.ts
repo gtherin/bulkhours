@@ -5,7 +5,7 @@
 // For commands the agent's sandbox holds the line: its session starts in the
 // working folder, and `workspace-write` writes nowhere else (measured on
 // maqi-research, 2026-12-23). It limits files, not the network.
-import { readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type Decision = "allow" | "reject" | "ask";
@@ -121,9 +121,18 @@ function decideFile(a: Action, target: string, folder: string, home: string, p: 
   return field(a.rawInput, "sandbox_permissions") === "danger-full-access" ? ask("fullAccess") : allow;
 }
 
+const placeOf = (path: string, folder: string, home: string): string => realPlace(resolve(folder, path.replace(/^~(?=\/|$)/, home)));
+
+// The files an action edits; none for a command.
+export function filesOf(a: Action, workingFolder: string, homeDir: string): string[] {
+  const folder = realPlace(workingFolder), home = realPlace(homeDir), named = fileOf(a);
+  const all = [...(named ? [named] : []), ...(a.kind === "edit" ? a.locations ?? [] : [])];
+  return [...new Set(all.map((path) => placeOf(path, folder, home)))];
+}
+
 export function decide(a: Action, workingFolder: string, homeDir: string, p: Permissions = defaults()): Verdict {
   const folder = realPlace(workingFolder), home = realPlace(homeDir);
-  const place = (path: string) => realPlace(resolve(folder, path.replace(/^~(?=\/|$)/, home)));
+  const place = (path: string) => placeOf(path, folder, home);
   // An edit of several files is refused when one of them is protected.
   const kept = (a.kind === "edit" ? a.locations ?? [] : []).map(place).find((f) => isProtected(f, folder, home));
   if (kept) return { decision: "reject", why: "protected", target: kept };
@@ -131,11 +140,13 @@ export function decide(a: Action, workingFolder: string, homeDir: string, p: Per
   return named ? decideFile(a, place(named), folder, home, p) : decideCommand(a, tooWide(folder, home), p);
 }
 
-// The projects a folder holds, offered as working folders.
+const isFolder = (path: string): boolean => { try { return statSync(path).isDirectory(); } catch { return false; } };
+
+// The folders a folder holds (links to folders too), offered as working folders.
 export function projectsIn(folder: string): string[] {
   try {
     return readdirSync(folder, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && !d.name.startsWith(".") && !NOT_PROJECTS.has(d.name))
+      .filter((d) => (d.isDirectory() || (d.isSymbolicLink() && isFolder(join(folder, d.name)))) && !d.name.startsWith(".") && !NOT_PROJECTS.has(d.name))
       .map((d) => join(folder, d.name)).sort();
   } catch { return []; }
 }

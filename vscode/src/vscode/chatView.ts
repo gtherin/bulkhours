@@ -10,11 +10,13 @@ import { ConversationStore, stateRoot, type Opened, type Page, type Summary } fr
 import { homedir } from "node:os";
 import type { KeySource } from "./credentials.ts";
 import { Tab, type Pasted, type TabHost } from "./tab.ts";
+import { pythonFor } from "./python.ts";
 import { avatarData, type FileRef } from "../core/fileLinks.ts";
 import { showLink, showPage } from "./renderEditor.ts";
 import { userInfo } from "node:os";
 import { existsSync, statSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { Dashboards, dashboardsIn, freePort, type Dashboard } from "../core/dashboards.ts";
 import { inside, projectsIn, realPlace, tooWide } from "../core/workingFolder.ts";
 
@@ -26,7 +28,7 @@ type FromPanel =
   | { type: "permission"; id: number; optionId: string | null }
   | { type: "tab"; id: number } | { type: "closeTab"; id: number } | { type: "rename"; id: number; title: string }
   | { type: "openFile"; path: string; line?: number; endLine?: number } | { type: "links" } | { type: "folder" }
-  | { type: "dashboard"; file: string; stop?: boolean }
+  | { type: "dashboard"; file: string; stop?: boolean } | { type: "undo" } | { type: "diff"; i: number }
   | { type: "permissions"; inside?: string; outside?: string; drop?: number; add?: boolean }
   | { type: "openConversation"; file: string } | { type: "openRender"; file: string } | { type: "runPending" };
 
@@ -45,7 +47,7 @@ const KEEP_DAYS = 90;
 // The open tabs of a project, as conversation records, back after a reload:
 // pointers only, the record stays the one source (ADR-0223).
 const OPEN_TABS = "bulkhours.tabs";
-// The working folder chosen in this window; none: the folder VS Code has open.
+// The working folder last chosen in this window; none: the folder VS Code has open.
 const WORKING_FOLDER = "bulkhours.workingFolder";
 // Agents working at once: each is a process (265 MB for dsh, measured
 // 2026-11-10) on a machine many students share (architect bfd92a).
@@ -92,6 +94,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       setting: vscode.workspace.getConfiguration(school.prefix).get<string>("stateDirectory"), name: school.stateName });
     this.store = new ConversationStore(this.stateDir);
     this.active = this.addTab();
+    this.sides = vscode.workspace.registerTextDocumentContentProvider(this.sideScheme, { provideTextDocumentContent: (uri) => this.sideText.get(uri.query) ?? "" });
     creds.onDidChange(() => { this.tabs.forEach((t) => t.forget()); void this.render(); });
   }
 
@@ -112,6 +115,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     clearTimeout(this.spendTimer);
     clearTimeout(this.keyTimer);
     this.dashboards.dispose();
+    this.sides.dispose();
     this.tabs.forEach((t) => t.dispose());
   }
 
@@ -196,30 +200,61 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     return undefined;
   }
 
-  // The project's conversations, newest first (the history).
+  // The history, newest first: what was begun in the folder VS Code has open,
+  // or below it, and in the shown conversation's folder.
   conversations(): Summary[] {
-    const folder = this.workingFolder();
-    try { return folder ? this.store.list(folder) : []; } catch { return []; }
+    const found = new Map<string, Summary>();
+    for (const folder of new Set([openedFolder(), this.active.folder])) {
+      try { if (folder) this.store.list(folder, true).forEach((c) => found.set(c.file, c)); } catch { /* unreadable: not shown */ }
+    }
+    return [...found.values()].sort((x, y) => y.updated - x.updated);
   }
 
+  // Where a new conversation begins: the last folder chosen, else the open one.
   workingFolder(): string | undefined {
     const chosen = this.ctx.workspaceState?.get<string>(WORKING_FOLDER);
     return chosen && isFolder(chosen) ? chosen : openedFolder();
   }
 
-  // A conversation keeps its folder: one already started stays as it is, and
-  // the new folder gets a new tab.
+  // The shown conversation's folder, the others keep theirs.
   async pickFolder(uri?: vscode.Uri): Promise<void> {
+    const tab = this.active;
     const folder = uri?.fsPath ?? (await this.askFolder());
-    if (!folder) return;
+    if (!folder || folder === tab.folder) return;
     if (!isFolder(folder) || tooWide(folder, homedir())) {
       void vscode.window.showWarningMessage(t(this.lang, "folderTooWide"));
       return;
     }
+    if (!(await this.stopFirst(tab, "folderStops", "stopAndMove"))) return;
+    tab.move(folder);
     await this.ctx.workspaceState?.update(WORKING_FOLDER, folder);
     this.recentCache = undefined;
-    if (this.active.empty) await this.render();
-    else this.newChat();
+    await this.render();
+  }
+
+  // The Python of a folder, as last found: shown on the folder's button.
+  private readonly pythons = new Map<string, string>();
+  async python(folder: string): Promise<string> {
+    const python = await pythonFor(folder);
+    this.pythons.set(folder, python);
+    return python;
+  }
+
+  // A change in VS Code's own diff: before the request, and the file now.
+  private readonly sideText = new Map<string, string>();
+  private readonly sides: vscode.Disposable;
+  private get sideScheme(): string { return `${this.school.prefix}-before`; }
+  private async diff(tab: Tab, i: number): Promise<void> {
+    const c = tab.changes.changed[i];
+    if (!c) return;
+    // One address per content: VS Code keeps what it read of an address.
+    const side = (content: Buffer | null) => {
+      const query = createHash("sha1").update(c.path).update(content ?? "").digest("hex");
+      this.sideText.set(query, content?.toString("utf8") ?? "");
+      return vscode.Uri.from({ scheme: this.sideScheme, path: c.path, query });
+    };
+    const now = existsSync(c.path) ? vscode.Uri.file(c.path) : side(null);
+    await vscode.commands.executeCommand("vscode.diff", side(c.before), now, t(this.lang, "beforeNow", { name: basename(c.path) }), { preview: true });
   }
 
   // Only a dashboard the list offered: the panel never names a file of its own.
@@ -230,7 +265,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     const port = await freePort();
     const external = (p: number) => vscode.env.asExternalUri(vscode.Uri.parse(`http://localhost:${p}/`));
     const address = await external(port);
-    const python = vscode.workspace.getConfiguration("python").get<string>("defaultInterpreterPath") || "python3";
+    const python = await this.python(tab.folder!);
     const marimo = vscode.workspace.getConfiguration(this.school.prefix).get<string>("marimo");
     try {
       const at = await this.dashboards.start(d, tab.folder!, port, address.authority.replace(/:\d+$/, ""), { python, marimo });
@@ -245,14 +280,16 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   private dashboardsShown(tab: Tab): Dashboard[] {
     const list = this.dashboardsOf(tab);
-    return [...list, ...this.dashboards.started().filter((d) => tab.folder && inside(d.file, tab.folder) && !list.some((x) => x.file === d.file))];
+    if (!tab.folder || tooWide(tab.folder, homedir())) return [];
+    return [...list, ...this.dashboards.started().filter((d) => inside(d.file, tab.folder!) && !list.some((x) => x.file === d.file))];
   }
 
   // Read at most every two seconds, as the pages (rendersOf).
   private dashboardsCache: { folder: string; at: number; list: Dashboard[] } | undefined;
   private dashboardsOf(tab: Tab, fresh = false): Dashboard[] {
     const folder = tab.folder;
-    if (!folder) return [];
+    // A home is no working folder: what lies in it is no conversation's own.
+    if (!folder || tooWide(folder, homedir())) return [];
     const c = this.dashboardsCache;
     if (!fresh && c?.folder === folder && Date.now() - c.at < 2000) return c.list;
     let list: Dashboard[] = [];
@@ -275,17 +312,27 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     await this.render();
   }
 
+  // Folder by folder, from the chat's own (or the open one): a folder is
+  // entered, and the first line takes the one being looked at.
   private async askFolder(): Promise<string | undefined> {
-    const open = openedFolder();
-    const offered = open ? [...(tooWide(open, homedir()) ? [] : [open]), ...projectsIn(open)] : [];
-    const other = t(this.lang, "folderOther");
-    const pick = await vscode.window.showQuickPick(
-      [...offered.map((path) => ({ label: basename(path), description: path, path })), { label: other, description: "", path: "" }],
-      { placeHolder: t(this.lang, "folderPlaceholder") });
-    if (!pick || pick.path) return pick?.path;
-    const [uri] = (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false,
-      ...(open ? { defaultUri: vscode.Uri.file(open) } : {}) })) ?? [];
-    return uri?.fsPath;
+    const home = homedir(), own = this.active.folder, open = openedFolder();
+    let at = own && !tooWide(own, home) ? own : open ?? home;
+    const near = folderOfOpenFile();
+    for (let first = true; ; first = false) {
+      const items: (vscode.QuickPickItem & { path: string; take?: boolean })[] = [
+        ...(tooWide(at, home) ? [] : [{ label: `$(check) ${t(this.lang, "folderUse", { name: basename(at) })}`, description: at, path: at, take: true }]),
+        ...(first && near && near !== at && !tooWide(near, home) ? [{ label: `$(file) ${t(this.lang, "folderUse", { name: basename(near) })}`, description: t(this.lang, "folderOfFile"), path: near, take: true }] : []),
+        ...(dirname(at) === at ? [] : [{ label: "$(arrow-up) ..", description: dirname(at), path: dirname(at) }]),
+        ...projectsIn(at).map((path) => ({ label: `$(folder) ${basename(path)}`, path })),
+        { label: `$(folder-opened) ${t(this.lang, "folderOther")}`, path: "" },
+      ];
+      const pick = await vscode.window.showQuickPick(items, { title: at, placeHolder: t(this.lang, "folderPlaceholder") });
+      if (!pick) return undefined;
+      if (pick.take) return pick.path;
+      if (pick.path) { at = pick.path; continue; }
+      const [uri] = (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, defaultUri: vscode.Uri.file(at) })) ?? [];
+      return uri?.fsPath;
+    }
   }
 
   // From the history: its tab if it is open, else a tab of its own.
@@ -366,6 +413,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       case "folder": return this.pickFolder();
       case "permissions": return this.setPermissions(tab, m);
       case "dashboard": return this.dashboard(tab, m.file, m.stop);
+      case "undo": return tab.undo();
+      case "diff": return this.diff(tab, m.i);
       case "links": await vscode.commands.executeCommand(`${this.school.prefix}.links`); return;
       case "runPending":
         if (!tab.busy && this.tabs.filter((x) => x.busy).length >= MAX_RUNNING) {
@@ -556,9 +605,9 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   // come you dont present my chats?"), as Claude Code's panel does. Reading
   // every record is not free: done for an empty tab only, at most every 30 s.
   private recentCache: { at: number; list: Summary[] } | undefined;
-  private recent(): { file: string; title: string; updated: number; questions: number }[] {
+  private recent(): { file: string; title: string; updated: number; questions: number; folder: string }[] {
     if (!this.recentCache || Date.now() - this.recentCache.at > 30_000) this.recentCache = { at: Date.now(), list: this.conversations() };
-    return this.recentCache.list.slice(0, RECENT).map(({ file, title, updated, questions }) => ({ file, title, updated, questions }));
+    return this.recentCache.list.slice(0, RECENT).map(({ file, title, updated, questions, cwd }) => ({ file, title, updated, questions, folder: folderShown(cwd)?.name ?? "" }));
   }
 
   // The shown session's pages (its renders folder), read at most every two
@@ -588,7 +637,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       activity: tab.busy ? tab.activity : null, asks: tab.asking,
       tabs: JSON.parse(this.strip), tab: tab.id,
       avatar: this.avatar ?? null, hasLinks: this.school.links.length > 0,
-      folder: folderShown(tab.folder),
+      folder: folderShown(tab.folder), python: this.pythons.get(tab.folder ?? "") ?? "",
+      changes: { files: tab.changes.changed.map((c) => ({ name: basename(c.path), path: c.path })), undone: tab.changes.undone, commands: tab.changes.commands },
       permissions: { ...tab.permissions, grants: tab.permissions.grants.map((g) => ({ of: g.of,
         name: g.kind === "command" ? g.of : basename(g.of) + (g.kind === "folder" ? "/" : "") })) },
       dashboards: this.dashboardsShown(tab).map(({ name, file }) => ({ name, file, state: this.dashboards.state(file) })),
@@ -617,6 +667,12 @@ async function openFile(ref: FileRef, folder = homedir()): Promise<void> {
   await vscode.window.showTextDocument(uri, { selection: new vscode.Range(start, end), preview: false });
 }
 
+// The folder of the file in front, a notebook too.
+function folderOfOpenFile(): string | undefined {
+  const uri = (vscode.window.tabGroups?.activeTabGroup.activeTab?.input as { uri?: vscode.Uri } | undefined)?.uri;
+  return uri?.scheme === "file" ? dirname(uri.fsPath) : undefined;
+}
+
 function openedFolder(): string | undefined { return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
 
 function isFolder(path: string): boolean {
@@ -642,7 +698,8 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "linksTitle", "recentTitle", "questionsCount", "pasteCode", "rendersTitle", "runPending", "pendingHint",
   "folderTitle", "folderChoose", "dashboardOpen", "dashboardStart", "dashboardStop", "dashboardNew", "dashboardAsk",
-  "permissions", "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed"];
+  "permissions", "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
+  "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 
 function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, lang: Lang): string {
   const css = webview.asWebviewUri(vscode.Uri.joinPath(media, "chat.css"));
@@ -665,6 +722,7 @@ function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, l
 <div id="permissions" hidden></div>
 <div id="renders" hidden></div>
 <div id="log" role="log" aria-live="polite"></div>
+<div id="changes" hidden></div>
 <script type="application/json" id="words">${data}</script>
 <form id="ask" hidden><div id="budgetline" hidden><span class="fill"></span></div>
 <div id="thumbs" hidden></div><textarea id="input" rows="1"></textarea>

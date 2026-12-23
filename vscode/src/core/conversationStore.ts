@@ -31,6 +31,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
+import { inside } from "./workingFolder.ts";
 import { addUserPrompt, applyUpdate, type Entry, type Transcript } from "./transcript.ts";
 
 // Where conversations, sessions and the agents' own files live. One rule,
@@ -56,11 +57,13 @@ export type Line =
   | { t: "stop"; reason: string }
   | ({ t: "session" } & Pick<Header, "agent" | "session" | "model">)
   | { t: "title"; title: string }
-  | { t: "name"; name: string };
+  | { t: "name"; name: string }
+  // The person gave the conversation another working folder.
+  | { t: "folder"; cwd: string };
 
 // What the history shows of one conversation.
 // fresh: prepared with its first request, which no agent has run yet.
-export type Summary = { file: string; title: string; name: string; fresh: boolean; updated: number; agent: string; model: string; questions: number };
+export type Summary = { file: string; title: string; name: string; fresh: boolean; updated: number; agent: string; model: string; questions: number; cwd: string };
 
 // What a monitoring page reads of a session (its run directory's session.json).
 export type Status = { name: string; title: string; cwd: string; agent: string; model: string;
@@ -125,6 +128,8 @@ export class Conversation {
   switched(h: Pick<Header, "agent" | "session" | "model">): void { this.write({ t: "session", ...h }); }
 
   rename(title: string): void { this.write({ t: "title", title: title.trim() }); }
+
+  moved(cwd: string): void { this.write({ t: "folder", cwd }); }
 
   named(name: string): void { this.write({ t: "name", name }); }
 
@@ -199,14 +204,15 @@ export class ConversationStore {
   // A project's records: those whose header names its folder, wherever they
   // are - a record another tool seeded sits in a folder of its own naming.
   private readonly heads = new Map<string, { mtime: number; cwd: string }>();
-  private files(cwd: string): string[] {
+  // `within`: begun in a folder below it too.
+  private files(cwd: string, within = false): string[] {
     const here = real(cwd);
     return this.all().filter((f) => {
       let mtime = 0;
       try { mtime = statSync(f).mtimeMs; } catch { return false; }
       let h = this.heads.get(f);
       if (!h || h.mtime !== mtime) { h = { mtime, cwd: real(headerOf(f)?.cwd ?? "") }; this.heads.set(f, h); }
-      return h.cwd === here;
+      return h.cwd === here || (within && h.cwd !== "" && inside(h.cwd, here));
     });
   }
 
@@ -315,6 +321,8 @@ export class ConversationStore {
         name = header.name ?? "";
       } else if (l.t === "name") name = slug(l.name);
       else if (l.t === "session" && header) header = { ...header, agent: l.agent, session: l.session, model: l.model };
+      // An agent's session stays in its folder: the next one starts afresh.
+      else if (l.t === "folder" && header) header = { ...header, cwd: l.cwd, session: "" };
       else if (l.t === "title") title = l.title;
       else if (l.t === "prompt") {
         const text = promptText(l.content);
@@ -328,11 +336,11 @@ export class ConversationStore {
   }
 
   // The project's conversations that hold at least one question, newest first.
-  list(cwd: string): Summary[] {
-    return this.files(cwd).map((file) => {
+  list(cwd: string, within = false): Summary[] {
+    return this.files(cwd, within).map((file) => {
       const o = this.read(file);
       return o && o.questions ? { file, title: o.title, name: o.name, fresh: o.pending && !o.started, updated: statSync(file).mtimeMs, agent: o.header.agent,
-        model: o.header.model, questions: o.questions } : undefined;
+        model: o.header.model, questions: o.questions, cwd: o.header.cwd } : undefined;
     }).filter((x): x is Summary => Boolean(x)).sort((a, b) => b.updated - a.updated || (a.file < b.file ? 1 : -1));
   }
 

@@ -155,3 +155,22 @@ test("the activity line names the tool running, and forgets it once the tool end
   assert.equal(runningTool(tool("tool_call_update", "failed"), "nvcc k.cu"), "");
   assert.equal(runningTool({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } } as any, "nvcc"), "nvcc");
 });
+
+const DENIAL = "[sandbox: file access denied under read-only mode]\n[sandbox: escalation available — retry this exact operation once with sandbox_permissions]";
+const call = (id: string, rawInput: object, title = "edit") => ({ sessionUpdate: "tool_call", toolCallId: id, title, status: "in_progress", rawInput }) as any;
+const end = (id: string, text: string, status = "completed") => ({ sessionUpdate: "tool_call_update", toolCallId: id, status, content: [{ type: "content", content: { type: "text", text } }] }) as any;
+
+test("a call the sandbox stopped is marked, and gives its place to the second try", () => {
+  const raw = { file_path: "a.py", old_string: "x = 1", new_string: "x = 5" };
+  let t = [call("1", raw), end("1", `Error: ${DENIAL}`, "failed")].reduce(applyUpdate, [] as any);
+  assert.deepEqual([t.length, t[0].denied, t[0].target], [1, true, "a.py"]);
+  assert.deepEqual(applyUpdate(t, call("2", { ...raw, file_path: "b.py", sandbox_permissions: "workspace-write" })).length, 2, "another file");
+  assert.equal(applyUpdate(t, call("2", raw)).length, 2, "not a request for access");
+  t = [call("2", { ...raw, sandbox_permissions: "workspace-write" }), end("2", "updated")].reduce(applyUpdate, t);
+  assert.deepEqual([t.length, t[0].denied, t[0].status, t[0].diffs], [1, undefined, "completed", [{ path: "a.py", oldText: "x = 1", newText: "x = 5" }]]);
+});
+
+test("an ordinary failure keeps its place and its message", () => {
+  const t: any = [call("1", { command: "make" }, "bash"), end("1", "error", "failed"), call("2", { command: "make", sandbox_permissions: "workspace-write" }, "bash")].reduce(applyUpdate, [] as any);
+  assert.deepEqual([t.length, t[0].denied, t[0].output], [2, undefined, "error"]);
+});

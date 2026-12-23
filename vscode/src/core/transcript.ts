@@ -15,6 +15,11 @@ export type Entry =
   | {
       kind: "tool"; id: string; title: string; toolKind: string; status: ToolStatus;
       locations: string[]; diffs: Diff[]; output: string;
+      // The file or command it is about, for an agent whose titles say only
+      // "edit" or "bash" (dsh).
+      target?: string;
+      // Stopped by the read-only sandbox: the agent asks, then tries again.
+      denied?: boolean;
     };
 
 export type Transcript = readonly Entry[];
@@ -67,7 +72,25 @@ function blockText(b: ContentBlock): string {
 
 type ToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>;
 
-function upsertTool(t: Transcript, u: ToolUpdate): Transcript {
+// dsh's words for it (packages/sandbox/sandbox/src/escalation.ts).
+const DENIED = /\[sandbox: file access denied under [\w-]+ mode\]\s*\[sandbox: escalation available/;
+
+function said(raw: unknown, key: string): string {
+  const v = raw && typeof raw === "object" ? (raw as Record<string, unknown>)[key] : undefined;
+  return typeof v === "string" ? v : "";
+}
+
+// An edit told as "this text becomes that one", for an agent that sends no diff.
+function editOf(raw: unknown): Diff[] {
+  const oldText = said(raw, "old_string"), newText = said(raw, "new_string");
+  return oldText || newText ? [{ path: said(raw, "file_path"), oldText, newText }] : [];
+}
+
+function upsertTool(all: Transcript, u: ToolUpdate): Transcript {
+  const target = said(u.rawInput, "file_path") || said(u.rawInput, "command");
+  // The second try of a denied call takes its place.
+  const t = u.sessionUpdate === "tool_call" && target && said(u.rawInput, "sandbox_permissions")
+    ? all.filter((e) => !(e.kind === "tool" && e.denied && e.target === target && e.title === u.title)) : all;
   const at = t.findIndex((e) => e.kind === "tool" && e.id === u.toolCallId);
   const base: Tool = at >= 0 ? (t[at] as Tool) : {
     kind: "tool", id: u.toolCallId, title: "Tool", toolKind: "other", status: "pending",
@@ -79,8 +102,11 @@ function upsertTool(t: Transcript, u: ToolUpdate): Transcript {
     toolKind: u.kind ?? base.toolKind,
     status: (u.status ?? base.status) as ToolStatus,
     locations: u.locations ? u.locations.map((l) => l.path) : base.locations,
+    ...(target ? { target } : {}),
     ...(u.content ? splitContent(u.content) : {}),
   };
+  if (!next.diffs.length) next.diffs = base.diffs.length ? base.diffs : editOf(u.rawInput);
+  if (DENIED.test(next.output)) next.denied = true;
   return at >= 0 ? [...t.slice(0, at), next, ...t.slice(at + 1)] : [...t, next];
 }
 

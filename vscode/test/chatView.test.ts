@@ -3,7 +3,7 @@
 // agent is the real fake ACP agent from fixtures/, so the round trip is real.
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,20 +18,29 @@ const warned: string[] = [];
 let offered: any[] = [];
 let pickFrom: (items: any[]) => any = () => undefined;
 let dialog: string | undefined;
+let unsavedFile = "";
+let pythonExtension: unknown;
+let beforeSide: { provideTextDocumentContent(u: unknown): string };
+const diffs: any[][] = [];
 
 mock.module("vscode", {
   namedExports: {
     Uri: {
       parse: (u: string) => ({ authority: new URL(u).host, toString: () => u }),
       file: (p: string) => ({ fsPath: p, scheme: "file", toString: () => `file://${p}` }),
+      from: (u: object) => u,
       joinPath: (u: { fsPath: string }, ...p: string[]) => ({ fsPath: [u.fsPath, ...p].join("/") }),
     },
     workspace: {
       get workspaceFolders() { return folder ? [{ uri: { fsPath: folder } }] : undefined; },
       getConfiguration: () => ({ get: (k: string) => settings[k], update: async (k: string, v: unknown) => { settings[k] = v; } }),
-      textDocuments: [],
+      get textDocuments() { return unsavedFile ? [{ isDirty: true, uri: { fsPath: unsavedFile } }] : []; },
+      notebookDocuments: [],
+      registerTextDocumentContentProvider: (_s: string, p: any) => { beforeSide = p; return { dispose() {} }; },
       openTextDocument: async (u: { fsPath: string }) => ({ getText: () => `contents of ${u.fsPath}` }),
-      fs: { writeFile: async (u: { fsPath: string }, b: Uint8Array) => { written.set(u.fsPath, new TextDecoder().decode(b)); } },
+      // The disk too, where the folder is a test's own.
+      fs: { writeFile: async (u: { fsPath: string }, b: Uint8Array) => { written.set(u.fsPath, new TextDecoder().decode(b)); if (existsSync(join(u.fsPath, "..")) && u.fsPath.startsWith(tmpdir())) writeFileSync(u.fsPath, b); },
+        delete: async (u: { fsPath: string }) => { rmSync(u.fsPath); } },
       asRelativePath: (u: { fsPath: string }) => u.fsPath,
     },
     window: {
@@ -40,8 +49,9 @@ mock.module("vscode", {
       showOpenDialog: async () => (dialog ? [{ fsPath: dialog }] : undefined),
       showWarningMessage: async (m: string, _o: unknown, ...choices: string[]) => { warned.push(m); return confirmAnswer === "yes" ? choices[0] : undefined; },
     },
+    extensions: { getExtension: () => pythonExtension },
     env: { asExternalUri: async (u: unknown) => u },
-    commands: { executeCommand: async (id: string, url?: string) => { executed.push(id); if (id === "simpleBrowser.show") links.push(url!); } },
+    commands: { executeCommand: async (id: string, url?: string, ...more: unknown[]) => { executed.push(id); if (id === "vscode.diff") diffs.push([url, ...more]); if (id === "simpleBrowser.show") links.push(url!); } },
   },
 });
 
@@ -263,13 +273,13 @@ test("an answer to a prompt that no longer exists is ignored", async () => {
 });
 
 test("a French panel speaks French, words and messages alike", async () => {
+  const saved = folder;
+  folder = undefined;
   const p = panel(true, "fr");
   const words = JSON.parse(/<script type="application\/json" id="words">(.*?)<\/script>/.exec(p.webview.html)![1]);
   assert.equal(words.send, "Envoyer");
   assert.equal(words.signInPrompt, "Connectez-vous avec votre compte IPSA pour utiliser l'assistant sur les crédits de votre école.");
   assert.ok(p.webview.html.includes('<html lang="fr">'));
-  const saved = folder;
-  folder = undefined;
   try {
     await p.send({ type: "send", text: "bonjour" });
     assert.deepEqual(texts(p.last()).slice(-1), ["erreur : ouvrez d'abord un dossier : l'assistant travaille dans votre projet"]);
@@ -844,30 +854,57 @@ test("a computation left running keeps its agent: no pause, and nothing stops it
   await eventually(() => texts(p.last()).some((x: string) => /paused to free memory/.test(x)));
 });
 
-test("a chosen working folder is where the agent starts; a started conversation keeps its own", async () => {
-  const project = join(folder!, "project-a");
-  mkdirSync(project, { recursive: true });
-  const workspace = new Map<string, unknown>();
-  const p = panel(true, "en", "IPSA", { workspace });
+test("each chat has its own working folder, changed at any time, with the conversation carried over", async () => {
+  const top = folder = mkdtempSync(join(tmpdir(), "bh-top-")), project = join(top, "work/project-a");
+  mkdirSync(join(project, "dashboards"), { recursive: true });
+  writeFileSync(join(project, "dashboards/mine.py"), "import streamlit as st\n");
+  const workspace = new Map<string, unknown>(), state = mkdtempSync(join(tmpdir(), "bh-gstate-"));
+  const p = panel(true, "en", "IPSA", { workspace, state });
   await p.send({ type: "ready" });
   await p.send({ type: "send", text: "where" });
   await eventually(() => said(p));
-  assert.equal(said(p), `${folder}|read-only`, "every write asks, so the rules always answer");
+  assert.equal(said(p), `${top}|read-only`, "every write asks, so the rules always answer");
+  await p.send({ type: "newChat" });
+  const [one, two] = p.last().tabs.map((x: any) => x.id);
+  await p.send({ type: "tab", id: one });
 
-  pickFrom = (items) => items.find((i) => i.label === "project-a");
+  // Into work/, then project-a/, then taken.
+  const steps = ["$(folder) work", "$(folder) project-a", "$(check) Work in project-a"];
+  pickFrom = (items) => { const step = steps.shift(); return items.find((i) => i.label === step); };
   await p.send({ type: "folder" });
-  assert.equal(offered[0].path, folder);
-  assert.equal(p.last().tabs.length, 2, "the started conversation stays in its folder");
+  assert.equal(p.last().tabs.length, 2, "the same chat, no new one");
   assert.deepEqual(p.last().folder, { name: "project-a", path: project });
+  assert.deepEqual(p.last().dashboards.map((d: any) => d.name), ["mine"]);
+  assert.match(texts(p.last()).at(-1), /now works in .*project-a/);
+  await p.send({ type: "send", text: "go on" });
+  await eventually(() => /The conversation so far/.test(said(p)));
   await p.send({ type: "send", text: "where" });
-  await eventually(() => said(p));
+  await eventually(() => said(p)?.startsWith(project));
   assert.equal(said(p), `${project}|read-only`);
-  await p.send({ type: "tab", id: p.last().tabs[0].id });
-  assert.equal(p.last().folder.path, folder);
 
-  const again = panel(true, "en", "IPSA", { workspace });
+  await p.send({ type: "tab", id: two });
+  assert.deepEqual([p.last().folder.path, p.last().dashboards], [top, []], "the other chat keeps its folder");
+
+  // After a reload it is still there, and the history of the open folder lists it.
+  const again = panel(true, "en", "IPSA", { workspace, state });
   await again.send({ type: "ready" });
-  assert.equal(again.view.workingFolder(), project, "kept after a reload");
+  assert.equal(again.last().folder.path, project);
+  assert.deepEqual(again.view.conversations().map((c) => c.cwd), [project]);
+});
+
+test("a turn is stopped before its chat changes folder, or the folder stays", async () => {
+  const top = folder = mkdtempSync(join(tmpdir(), "bh-top-")), other = join(top, "b");
+  mkdirSync(other);
+  const p = panel();
+  await p.send({ type: "ready" });
+  void p.send({ type: "send", text: "wait" });
+  await eventually(() => p.last().busy);
+  confirmAnswer = "no";
+  await p.view.pickFolder({ fsPath: other } as any);
+  assert.equal(p.last().folder.path, top);
+  confirmAnswer = "yes";
+  await p.view.pickFolder({ fsPath: other } as any);
+  assert.deepEqual([p.last().folder.path, p.last().busy], [other, false]);
 });
 
 test("a home is refused as working folder; the folder dialog chooses another", async () => {
@@ -907,4 +944,92 @@ test("the folder's dashboards are buttons: one starts and opens, stops, or says 
   await p.send({ type: "dashboard", file });
   assert.match(p.last().transcript.at(-1).text, /dashboard news did not start: .*ENOENT/);
   delete settings.defaultInterpreterPath;
+});
+
+const project = () => mkdtempSync(join(tmpdir(), "bh-proj-"));
+const changed = (p: any) => p.last().changes.files.map((f: any) => f.name);
+
+test("what an edit changed is listed, shown as a diff, undone and redone", async () => {
+  const dir = folder = project(), a = join(dir, "a.py"), b = join(dir, "new.py");
+  writeFileSync(a, "old");
+  const p = panel();
+  await p.send({ type: "send", text: `edit ${a}=NEW` });
+  assert.deepEqual(changed(p), ["a.py"]);
+  await p.send({ type: "diff", i: 0 });
+  const [left, right, title] = diffs.at(-1)!;
+  assert.deepEqual([beforeSide.provideTextDocumentContent(left), right.fsPath, title], ["old", a, "a.py: before ↔ now"]);
+  await p.send({ type: "undo" });
+  assert.deepEqual([readFileSync(a, "utf8"), p.last().changes.undone, texts(p.last()).at(-1)], ["old", true, "Undone: a.py"]);
+  await p.send({ type: "undo" });
+  assert.deepEqual([readFileSync(a, "utf8"), p.last().changes.undone], ["NEW", false]);
+  // A request that changes nothing keeps the list; one that does replaces it.
+  await p.send({ type: "send", text: "hello" });
+  assert.deepEqual(changed(p), ["a.py"]);
+  await p.send({ type: "send", text: `edit ${b}=made` });
+  assert.deepEqual(changed(p), ["new.py"]);
+  await p.send({ type: "undo" });
+  assert.equal(existsSync(b), false);
+  await p.send({ type: "undo" });
+  assert.equal(readFileSync(b, "utf8"), "made");
+});
+
+test("undo never overwrites what the person changed since, saved or not", async () => {
+  const dir = folder = project(), a = join(dir, "a.py");
+  writeFileSync(a, "old");
+  const p = panel();
+  await p.send({ type: "send", text: `edit ${a}=NEW` });
+  unsavedFile = a;
+  await p.send({ type: "undo" });
+  unsavedFile = "";
+  assert.deepEqual([readFileSync(a, "utf8"), texts(p.last()).at(-1)], ["NEW", "Left as is, changed since then: a.py"]);
+  writeFileSync(a, "mine");
+  await p.send({ type: "undo" });
+  assert.deepEqual([readFileSync(a, "utf8"), p.last().changes.undone], ["mine", false]);
+});
+
+test("a command that may write is said beside Undo, a refused edit is not listed", async () => {
+  const dir = folder = project(), a = join(dir, "a.py");
+  const p = panel();
+  await p.send({ type: "send", text: `edit ${join(dir, "AGENTS.md")}=x` });
+  assert.deepEqual(changed(p), []);
+  await p.send({ type: "send", text: `edit ${a}=1` });
+  assert.equal(p.last().changes.commands, false);
+  await p.send({ type: "send", text: "run make" });
+  assert.equal(p.last().changes.commands, false, "another request's command");
+});
+
+test("the agent is told the project's Python once, again when it changes, and of an undo", async () => {
+  const dir = folder = project(), a = join(dir, "a.py");
+  settings.defaultInterpreterPath = "/opt/venvs/x/bin/python";
+  const p = panel();
+  await p.send({ type: "send", text: "note" });
+  assert.match(texts(p.last()).at(-1), /\[python: \/opt\/venvs\/x\/bin\/python\]/);
+  assert.match(texts(p.last()).at(-1), /the FIRST time/);
+  assert.equal(p.last().python, "/opt/venvs/x/bin/python");
+  await p.send({ type: "send", text: `edit ${a}=1` });
+  await p.send({ type: "undo" });
+  mkdirSync(join(dir, ".venv/bin"), { recursive: true });
+  writeFileSync(join(dir, ".venv/bin/python"), "");
+  await p.send({ type: "send", text: "note" });
+  const said = texts(p.last()).at(-1);
+  assert.match(said, /The person undid your last edits: .*a\.py/);
+  assert.ok(said.includes(`[python: ${join(dir, ".venv/bin/python")}]`));
+  assert.doesNotMatch(said, /the FIRST time/);
+  await p.send({ type: "send", text: "note" });
+  assert.doesNotMatch(texts(p.last()).at(-1) ?? "", /python:|undid/);
+  delete settings.defaultInterpreterPath;
+});
+
+test("the environment chosen in VS Code is used when the project has none of its own", async () => {
+  folder = project();
+  settings.defaultInterpreterPath = "/default/python";
+  const environments = { getActiveEnvironmentPath: () => ({ path: "/envs/tp" }), resolveEnvironment: async () => ({ executable: { uri: { fsPath: "/envs/tp/bin/python" } } }) };
+  pythonExtension = { isActive: false, activate: async () => ({ environments }) };
+  const { pythonFor } = await import("../src/vscode/python.ts");
+  assert.equal(await pythonFor(folder), "/envs/tp/bin/python");
+  pythonExtension = { isActive: false, activate: async () => { throw new Error("broken"); } };
+  assert.equal(await pythonFor(folder), "/default/python");
+  pythonExtension = undefined;
+  delete settings.defaultInterpreterPath;
+  assert.equal(await pythonFor(folder), "python3");
 });

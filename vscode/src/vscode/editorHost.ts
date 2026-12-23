@@ -8,6 +8,19 @@ export async function readTextFile(path: string, line?: number | null, limit?: n
   return sliceLines(doc.getText(), line, limit);
 }
 
+// Undo and redo: a file's exact bytes, or no file. An open file with no
+// unsaved change follows the disk.
+export async function putFile(path: string, content: Buffer | null): Promise<void> {
+  const uri = vscode.Uri.file(path);
+  if (content) await vscode.workspace.fs.writeFile(uri, content);
+  else await vscode.workspace.fs.delete(uri);
+}
+
+export function unsaved(path: string): boolean {
+  return vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.fsPath === path)
+    || vscode.workspace.notebookDocuments.some((d) => d.isDirty && d.uri.fsPath === path);
+}
+
 export async function writeTextFile(path: string, content: string): Promise<void> {
   const uri = vscode.Uri.file(path);
   const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === uri.fsPath);

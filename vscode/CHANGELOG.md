@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.52 — 2026-12-23
+
+- Each chat has its own working folder and shows that folder's dashboards only. It can be changed at any time: the same chat goes on in the new folder.
+- Choosing a folder goes into subfolders, and offers the folder of the open file.
+- All chats, whatever their folder, are listed from the ⋯ menu and the clock button.
+
+## 0.1.51 — 2026-12-23
+
+- The files the assistant edited are listed above the question box: a click shows before and now side by side, Undo puts them back, Redo returns. A file you changed since is left alone. What its commands wrote is not covered, and the panel says so.
+- The assistant is told which Python to use: the project's own .venv, else the environment chosen in VS Code. Dashboards and rendered pages use the same one.
+- It asks for write access the first time instead of failing first; a denied try is no longer shown as an error.
+- Each step names its file or command, and an edit shows its lines.
+- The ⋯ menu ends with the version and its date; a click opens the changelog.
+
 ## 0.1.50 — 2026-12-23
 
 - A working folder per conversation: the assistant edits freely inside it and asks for anything else. A button above the chat, or a right click on a folder, changes it.
