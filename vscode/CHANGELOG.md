@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0 — 2026-12-23
+
+- Each question shows the picture of who asked and when; each answer shows which model wrote it, with a mark of its own, and when it finished. Messages written before this version have no time.
+- A message sent while an answer is being written, here or for a colleague in a shared chat, waits its turn and goes by itself. It can be removed while it waits, or sent at once: that stops the current answer. After Stop or an error the waiting messages stay until you send them.
+
 ## 1.4.2 — 2026-12-23
 
 - A chat keeps its dashboard when its folder changes, and its assistant is told where it is. A chat without one can take a dashboard you already have, from its Dashboard button.

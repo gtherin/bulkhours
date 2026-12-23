@@ -59,6 +59,21 @@ test("only its owner can read a conversation, and it never lives in the project"
   assert.ok(c.file.startsWith(r) && !c.file.startsWith(header.cwd));
 });
 
+// What the record says of a question, without when it was answered.
+const said = (t: readonly any[]) => t.map(({ done, ...e }) => { if (e.kind === "user") assert.ok(done > 0); return e; });
+
+test("each question says when, and which model answers it", () => {
+  const store = new ConversationStore(root());
+  const c = store.start(header);
+  c.prompt([{ type: "text", text: "one" }], { model: "reasoning", at: 1000 });
+  c.update(chunk("agent_message_chunk", "1"));
+  c.end("end_turn");
+  c.append([{ t: "prompt", content: [{ type: "text", text: "before 1.5" }] }, { t: "stop", reason: "end_turn" }]);
+  const [one, , old] = store.latest("/work/cuda")!.transcript as any[];
+  assert.deepEqual([one.model, one.at, one.done >= Date.now() - 5000], ["reasoning", 1000, true]);
+  assert.deepEqual([old.model, old.at, old.done], ["fast", undefined, undefined]);
+});
+
 test("the last conversation of a project is read back as the panel showed it", () => {
   const r = root();
   const store = new ConversationStore(r);
@@ -72,7 +87,7 @@ test("the last conversation of a project is read back as the panel showed it", (
   other.end("end_turn");
   const back = store.latest("/work/cuda")!;
   assert.equal(back.header.session, "s-1");
-  assert.deepEqual(back.transcript, [{ kind: "user", text: "hello" }, { kind: "agent", text: "hi" }]);
+  assert.deepEqual(said(back.transcript), [{ kind: "user", text: "hello", model: "fast" }, { kind: "agent", text: "hi" }]);
   assert.equal(store.latest("/work/nothing"), undefined);
 });
 
@@ -82,7 +97,7 @@ test("a turn cut short still keeps what was said", () => {
   c.prompt([{ type: "text", text: "go" }]);
   c.update(chunk("agent_message_chunk", "half"));
   c.end("cancelled");
-  assert.deepEqual(new ConversationStore(r).latest("/work/cuda")!.transcript, [{ kind: "user", text: "go" }, { kind: "agent", text: "half" }]);
+  assert.deepEqual(said(new ConversationStore(r).latest("/work/cuda")!.transcript), [{ kind: "user", text: "go", model: "fast" }, { kind: "agent", text: "half" }]);
 });
 
 test("conversations older than the retention are pruned, recent ones kept", () => {

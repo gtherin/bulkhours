@@ -7,7 +7,9 @@ export type Diff = { path: string; oldText: string | null; newText: string };
 export type PlanItem = { content: string; status: string };
 
 export type Entry =
-  | { kind: "user"; text: string; images?: string[]; by?: string }   // by: who asked, in a chat several write in
+  // by: who asked, in a chat several write in; model: who answers; at, done:
+  // when it was asked and answered (ms), unknown in records of before 1.5.
+  | { kind: "user"; text: string; images?: string[]; by?: string; model?: string; at?: number; done?: number }
   | { kind: "agent"; text: string }
   | { kind: "thought"; text: string }
   | { kind: "plan"; entries: PlanItem[] }
@@ -25,8 +27,13 @@ export type Entry =
 export type Transcript = readonly Entry[];
 type Tool = Extract<Entry, { kind: "tool" }>;
 
-export function addUserPrompt(t: Transcript, text: string, images: string[] = [], by = ""): Transcript {
-  return [...t, { kind: "user", text, ...(images.length ? { images } : {}), ...(by ? { by } : {}) }];
+export function addUserPrompt(t: Transcript, text: string, images: string[] = [], by = "", of: { model?: string; at?: number } = {}): Transcript {
+  return [...t, { kind: "user", text, ...(of.model ? { model: of.model } : {}), ...(of.at ? { at: of.at } : {}), ...(images.length ? { images } : {}), ...(by ? { by } : {}) }];
+}
+
+export function answered(t: Transcript, done?: number): Transcript {
+  const at = done ? t.reduce((last, e, i) => (e.kind === "user" ? i : last), -1) : -1;
+  return at < 0 ? t : t.map((e, i) => (i === at && e.kind === "user" ? { ...e, done } : e));
 }
 
 export function addNotice(t: Transcript, text: string): Transcript {
