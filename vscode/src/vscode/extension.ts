@@ -11,7 +11,7 @@ import { userInfo } from "node:os";
 import { offeredUpdate } from "../core/update.ts";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ChatView } from "./chatView.ts";
 import { Credentials, type KeySource } from "./credentials.ts";
 import { PlatformKeys } from "./platformKeys.ts";
@@ -66,6 +66,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // Restarts the variant's own agent and panel, nothing else in the window.
     vscode.commands.registerCommand(id("restart"), () => chat.restart()),
     vscode.commands.registerCommand(id("update"), () => update(ctx, school, lang, true)),
+    // Its title is the version and its date (scripts/package-school.mjs); a
+    // click opens the extension's page, with its changelog.
+    vscode.commands.registerCommand(id("version"), () => vscode.commands.executeCommand("extension.open", ctx.extension.id, "changelog")),
     vscode.commands.registerCommand(id("dashboard"), () => openDashboard(ctx, lang)),
     vscode.commands.registerCommand(id("links"), () => openLink(school.links, lang)),
     // A marimo notebook's page, in Reopen Editor With (owner, 2026-11-12).
@@ -88,8 +91,8 @@ export async function history(chat: Pick<ChatView, "conversations" | "open">, la
   if (!list.length) { void vscode.window.showInformationMessage(t(lang, "historyEmpty")); return; }
   const when = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
   const pick = await vscode.window.showQuickPick(list.map((c) => ({
-    label: c.title, description: `${c.agent} · ${c.model}`,
-    detail: t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions }), file: c.file,
+    label: c.title, description: basename(c.cwd),
+    detail: `${t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions })} · ${c.model}`, file: c.file,
   })), { placeHolder: t(lang, "historyPlaceholder"), matchOnDescription: true });
   if (pick) await chat.open(pick.file);
 }

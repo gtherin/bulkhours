@@ -5,7 +5,8 @@ import * as vscode from "vscode";
 import type { RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession } from "../core/acpSession.ts";
 import { agentHome, launchFor, type AgentSpec } from "../core/agents.ts";
-import { decide, defaults, type Action, type Grant, type Permissions, type Verdict } from "../core/workingFolder.ts";
+import { decide, defaults, filesOf, type Action, type Grant, type Permissions, type Verdict } from "../core/workingFolder.ts";
+import { Changes } from "../core/changes.ts";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
@@ -14,7 +15,7 @@ import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
 import { condensed, type Conversation, type ConversationStore, type Opened, type Status } from "../core/conversationStore.ts";
 import type { KeySource } from "./credentials.ts";
-import { readTextFile, writeTextFile } from "./editorHost.ts";
+import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
 
 export type Pasted = { mimeType: string; data: string };
 export type Ask = { id: number; title: string; why: string; options: { id: string; name: string; kind: string }[] };
@@ -34,6 +35,8 @@ export interface TabHost {
   readonly idleMs: number;
   // The working folder chosen for this window (core/workingFolder.ts).
   workingFolder(): string | undefined;
+  // The Python a folder's code runs with (python.ts).
+  python(folder: string): Promise<string>;
   // The agent and model a tab asks for, or the panel's choice for a tab
   // that has asked for none yet.
   agent(key: Key | undefined, wanted?: string): AgentSpec;
@@ -86,14 +89,20 @@ export class Tab {
   // This conversation's agent and model, fixed when its agent starts or its
   // record is reopened: choosing in the menu changes the shown tab only.
   choice: { agent: string; model?: string } | undefined;
-  // The folder this conversation works in, fixed at its first question: an
-  // agent session cannot move, and the record belongs to its folder.
+  // The folder this conversation works in: its own, whatever the others use
+  // (owner, 2026-12-23).
   private ownFolder: string | undefined;
   // What each tool call of the session does: a permission request names only
   // the call's id (dsh, measured 2026-12-23).
   private readonly calls = new Map<string, Action>();
   // What the person allows in this conversation, until it is closed.
   permissions: Permissions = defaults();
+  // What its edits changed, to see and to take back.
+  changes = new Changes();
+  // Which files an allowed call is writing.
+  private readonly writing = new Map<string, string[]>();
+  // What the person took back, told to the agent with the next request.
+  private tookBack = "";
   // The platform's own agent: its word on a command's sandbox is taken.
   private trusted = false;
   private session: AgentSession | undefined;
@@ -111,7 +120,7 @@ export class Tab {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly host: TabHost;
 
-  constructor(host: TabHost) { this.host = host; }
+  constructor(host: TabHost) { this.host = host; this.ownFolder = host.workingFolder(); }
 
   // Nothing said in it yet: a new chat may reuse it.
   get empty(): boolean { return !this.transcript.length && !this.conversation; }
@@ -133,11 +142,26 @@ export class Tab {
     this.prime = o.transcript.length > 0;
     this.ownFolder = o.header.cwd || undefined;
     this.permissions = defaults();
+    this.changes = new Changes();
+    this.tookBack = "";
     this.title = o.title;
     this.name = o.name || this.host.store.name(o.conversation.file);
     const last = o.transcript[o.transcript.length - 1];
     this.pending = o.pending && !o.started && last?.kind === "user" ? last.text : "";
     this.choice = { agent: o.header.agent, model: o.header.model };
+  }
+
+  // Another working folder. An agent session cannot move: the next message
+  // starts one there, handed the conversation.
+  move(folder: string): void {
+    if (folder === this.folder) return;
+    this.forget();
+    this.ownFolder = folder;
+    if (!this.conversation) return;
+    this.conversation.moved(folder);
+    this.prime = this.transcript.length > 0;
+    this.usage = null;
+    this.transcript = addNotice(this.transcript, t(this.host.lang, "folderChanged", { path: folder }));
   }
 
   agentSpec(key: Key | undefined): AgentSpec { return this.host.agent(key, this.choice?.agent); }
@@ -155,8 +179,9 @@ export class Tab {
     this.transcript = [];
     this.usage = null;
     this.choice = undefined;
-    this.ownFolder = undefined;
     this.permissions = defaults();
+    this.changes = new Changes();
+    this.tookBack = "";
   }
 
   rename(title: string): void {
@@ -191,6 +216,7 @@ export class Tab {
   async send(text: string, pasted: Pasted[] = [], written = false): Promise<void> {
     if (this.busy || !text.trim()) return;
     this.pending = "";
+    this.changes.begin();
     this.busy = true;
     this.stopAsked = false;
     this.activity = { since: Date.now(), last: Date.now(), tool: "", spentAtStart: this.host.spent() };
@@ -220,7 +246,7 @@ export class Tab {
       if (this.conversation && !this.title) this.title = this.host.store.read(this.conversation.file)?.title ?? "";
       let stop = "error";
       try {
-        stop = await session.prompt(text, activeFileContext(), images, preface, this.sessionNote(session));
+        stop = await session.prompt(text, activeFileContext(), images, preface, await this.noteFor(session));
       } finally {
         this.conversation?.end(stop);
       }
@@ -287,6 +313,33 @@ export class Tab {
     return true;
   }
 
+  // Undo (or redo) of the last changes: said in the conversation, and to the
+  // agent, which would otherwise build on edits that are gone.
+  async undo(): Promise<void> {
+    if (this.busy) return;
+    const back = !this.changes.undone;
+    const { done, left } = await this.changes.swap(putFile, unsaved);
+    const names = (paths: string[]) => paths.map((p) => basename(p)).join(", ");
+    if (done.length) {
+      this.transcript = addNotice(this.transcript, t(this.host.lang, back ? "undone" : "redone", { names: names(done) }));
+      this.tookBack = back ? `[The person undid your last edits: ${done.join(", ")} are as they were before that request. Read a file again before you edit it.]\n` : "";
+    }
+    if (left.length) this.transcript = addNotice(this.transcript, t(this.host.lang, "undoLeft", { names: names(left) }));
+    this.host.changed(this);
+  }
+
+  private toldPython = "";
+  private async noteFor(session: AgentSession): Promise<string> {
+    const python = await this.host.python(this.folder!);
+    const rules = this.sessionNote(session);
+    const which = rules || python !== this.toldPython
+      ? `[python: ${python}] The Python of this project. Run its code, tests and tools with it (${python} script.py, ${python} -m pytest), never with a bare python or pip.\n` : "";
+    const note = this.tookBack + which + rules;
+    this.toldPython = python;
+    this.tookBack = "";
+    return note;
+  }
+
   // The session's rules, told once to each agent that joins it (not shown in
   // the conversation): where its run directory is and what goes there.
   private told: AgentSession | undefined;
@@ -295,6 +348,7 @@ export class Tab {
     this.told = session;
     const dir = this.host.store.sessionDir(this.name);
     return `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
+      + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
       + `A dashboard the person wants goes in ${this.folder}/dashboards/<name>.py (Streamlit or marimo): the panel lists it and starts it, so do not serve it yourself.\n`
@@ -426,6 +480,20 @@ export class Tab {
   private noteCall(u: SessionUpdate): void {
     if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return;
     this.calls.set(u.toolCallId, merged(this.calls.get(u.toolCallId), u));
+    if (u.status === "completed" || u.status === "failed") this.written(u.toolCallId);
+  }
+
+  private written(call: string): void {
+    this.writing.get(call)?.forEach((path) => this.changes.after(path));
+    this.writing.delete(call);
+  }
+
+  // Allowed: its files are kept as they are now, before it writes.
+  private allowed(call: string, action: Action): void {
+    const files = filesOf(action, this.folder ?? homedir(), homedir());
+    if (!files.length) return this.changes.command();
+    files.forEach((path) => this.changes.before(path));
+    this.writing.set(call, files);
   }
 
   // The request can overtake the update that describes its call.
@@ -448,7 +516,8 @@ export class Tab {
       this.refused(verdict);
       throw new Error(`refused by the person's rules: ${path}`);
     }
-    await writeTextFile(path, content);
+    this.changes.before(verdict.target);
+    try { await writeTextFile(path, content); } finally { this.changes.after(verdict.target); }
   }
 
   private refused(v: Verdict): void {
@@ -462,7 +531,13 @@ export class Tab {
     const action = await this.callOf(req);
     if (this.session !== session) return { outcome: "cancelled" };
     const verdict = this.judge(action);
-    if (verdict.decision === "ask") return this.askPerson(req, action, verdict);
+    if (verdict.decision === "ask") {
+      const outcome = await this.askPerson(req, action, verdict);
+      const kind = outcome.outcome === "selected" ? req.options.find((o) => o.optionId === outcome.optionId)?.kind : "";
+      if (kind?.startsWith("allow")) this.allowed(req.toolCall.toolCallId, action);
+      return outcome;
+    }
+    if (verdict.decision === "allow") this.allowed(req.toolCall.toolCallId, action);
     if (verdict.decision === "reject") this.refused(verdict);
     const option = req.options.find((o) => o.kind === (verdict.decision === "allow" ? "allow_once" : "reject_once"));
     return option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" };
@@ -486,6 +561,7 @@ export class Tab {
 
   private endSession(): void {
     this.commands = [];
+    [...this.writing.keys()].forEach((call) => this.written(call));
     this.calls.clear();
     for (const a of this.asks.values()) a.resolve({ outcome: "cancelled" });
     this.asks.clear();

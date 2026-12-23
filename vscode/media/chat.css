@@ -73,12 +73,16 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 #permissions #permadd { padding-left: 0; }
 #permissions button:hover { color: var(--vscode-foreground); }
 .ask .why { color: var(--muted); font-size: .9em; }
-#renders { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line);
+#renders, #changes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px; border-bottom: 1px solid var(--line);
   font-size: .88em; flex: none; }
-#renders .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .85em; margin-right: 2px; }
-#renders button { font: inherit; cursor: pointer; color: var(--vscode-textLink-foreground); background: var(--surface);
+#renders .lbl, #changes .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .85em; margin-right: 2px; }
+#renders button, #changes button { font: inherit; cursor: pointer; color: var(--vscode-textLink-foreground); background: var(--surface);
   border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#renders button:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#renders button:hover, #changes button:hover { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#changes { border-bottom: 0; border-top: 1px solid var(--line); }
+#changes #undo { margin-left: auto; color: var(--vscode-foreground); }
+#changes #undo:disabled { opacity: .5; cursor: default; }
+#changes .note { flex-basis: 100%; color: var(--muted); font-size: .92em; }
 @keyframes breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
 /* -- the conversation ------------------------------------------------------- */
@@ -103,6 +107,7 @@ a { color: var(--vscode-textLink-foreground); }
 .tool { align-self: flex-start; max-width: 100%; font-size: .9em; color: var(--muted); padding: 3px 10px;
   border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
 .tool:has(details), .tool:has(pre) { border-radius: var(--radius-sm); }
+.tool .about { display: inline-block; max-width: min(24em, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .tool .st { display: inline-block; width: 1.1em; }
 /* A tool's output wraps instead of scrolling sideways: an error is read whole. */
 .tool pre.out { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible; margin: 6px 0 2px; }

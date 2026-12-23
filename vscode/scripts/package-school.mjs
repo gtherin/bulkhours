@@ -28,6 +28,10 @@ const manifest = JSON.parse(readFileSync(`${root}package.json`, "utf8"));
 manifest.contributes = JSON.parse(JSON.stringify(manifest.contributes)
   .replace(/"bulkhours\./g, `"${school.prefix}.`).replace(/(view == )bulkhours\./g, `$1${school.prefix}.`)
   .replace(/"bulkhours"/g, `"${school.prefix}"`).replace(/"BulkHours"/g, JSON.stringify(school.title)));
+// The ⋯ menu's last line: this build's version and its date in the changelog.
+const released = readFileSync(`${root}CHANGELOG.md`, "utf8").split(`\n## ${manifest.version} — `)[1]?.slice(0, 10);
+if (!released) { console.error(`CHANGELOG.md has no dated entry for ${manifest.version}`); process.exit(1); }
+manifest.contributes.commands.find((c) => c.command === `${school.prefix}.version`).title = `${school.title} ${manifest.version} · ${released}`;
 manifest.name = packageName(school);
 manifest.displayName = school.title;
 manifest.description = `${school.name}'s coding assistant: chat with an agent that reads and edits your project, on your credits.`;

@@ -29,18 +29,29 @@
 
   const STATUS = { pending: "…", in_progress: "⟳", completed: "✓", failed: "✗" };
 
+  // Paths of the working folder are said from it.
+  let root = "";
+  const short = (text) => root ? text.split(`${root}/`).join("") : text;
+
   function tool(e) {
     const diffs = e.diffs.map((d) =>
-      `<details><summary>${esc(d.path)}</summary><pre class="diff">${diffLines(d.oldText, d.newText)}</pre></details>`).join("");
-    const out = e.output ? toolOutput(e.output, W.output) : "";
-    return `<div class="tool ${e.status}"><span class="st">${STATUS[e.status] || ""}</span> ${esc(e.title)}${diffs}${out}</div>`;
+      `<details><summary>${esc(short(d.path))}</summary><pre class="diff">${diffLines(d.oldText, d.newText)}</pre></details>`).join("");
+    // A call the sandbox stopped is no failure: the agent asks and tries again.
+    const out = e.denied ? ` · ${esc(W.needsAccess)}` : e.output ? toolOutput(e.output, W.output) : "";
+    // Said once: by the title or by its diff when they name it.
+    const about = e.target && !e.title.includes(e.target) && !e.diffs.some((d) => d.path === e.target) ? ` <code class="about" title="${esc(e.target)}">${esc(short(e.target).split("\n")[0])}</code>` : "";
+    return `<div class="tool ${e.denied ? "denied" : e.status}"><span class="st">${e.denied ? "…" : STATUS[e.status] || ""}</span> ${esc(e.title)}${about}${diffs}${out}</div>`;
   }
 
   function diffLines(oldText, newText) {
     const before = (oldText || "").split("\n");
     const after = newText.split("\n");
-    const gone = before.filter((l) => !after.includes(l)).map((l) => `<span class="del">- ${esc(l)}</span>`);
-    const added = after.filter((l) => !before.includes(l)).map((l) => `<span class="add">+ ${esc(l)}</span>`);
+    // What differs, between the lines both begin and end with.
+    let top = 0, end = 0;
+    while (top < Math.min(before.length, after.length) && before[top] === after[top]) top++;
+    while (end < Math.min(before.length, after.length) - top && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+    const gone = before.slice(top, before.length - end).map((l) => `<span class="del">- ${esc(l)}</span>`);
+    const added = after.slice(top, after.length - end).map((l) => `<span class="add">+ ${esc(l)}</span>`);
     return [...gone, ...added].join("\n") || esc(W.noChange);
   }
 
@@ -205,7 +216,7 @@
     if (!list.length) return "";
     return `<div class="recent"><h3>${esc(W.recentTitle)}</h3>` + list.map((r) =>
       `<button type="button" data-file="${esc(r.file)}"><span class="t">${esc(r.title || "…")}</span>`
-      + `<span class="m">${esc(when.format(new Date(r.updated)))} · ${esc(W.questionsCount.replace("{n}", r.questions))}</span></button>`).join("") + `</div>`;
+      + `<span class="m">${esc(when.format(new Date(r.updated)))} · ${esc(W.questionsCount.replace("{n}", r.questions))}${r.folder ? ` · ${esc(r.folder)}` : ""}</span></button>`).join("") + `</div>`;
   }
 
   // -- the conversation --------------------------------------------------------
@@ -229,7 +240,7 @@
     folderRow.hidden = !(s.signedIn && s.folder);
     if (folderRow.hidden) return;
     const list = s.dashboards || [];
-    folderRow.innerHTML = `<button type="button" id="wd" class="${s.folder.name ? "" : "none"}" title="${esc(`${W.folderTitle}\n${s.folder.path}`)}">`
+    folderRow.innerHTML = `<button type="button" id="wd" class="${s.folder.name ? "" : "none"}" title="${esc(`${W.folderTitle}\n${s.folder.path}${s.python ? `\n${W.python}: ${s.python}` : ""}`)}">`
       + `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4l1.5 1.5h7.5v8.5h-13z"/></svg><span>${esc(s.folder.name || W.folderChoose)}</span></button>`
       + (s.folder.name && s.permissions ? `<button type="button" id="perm">${esc(permLabel(s.permissions))}</button>` : "")
       + list.map((d, i) => `<span class="dash ${d.state}"><button type="button" data-i="${i}" ${d.state === "starting" ? "disabled" : ""}`
@@ -241,6 +252,20 @@
     folderRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.i)].file }));
     folderRow.querySelectorAll("[data-stop]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "dashboard", file: list[Number(b.dataset.stop)].file, stop: true }));
     if ($("newdash")) $("newdash").onclick = () => { input.value = W.dashboardAsk; grow(); input.focus(); };
+  }
+
+  // What its edits changed: a file opens its diff, Undo puts them all back.
+  const changesRow = $("changes");
+  function changes(s) {
+    const c = s.changes || { files: [] };
+    changesRow.hidden = !(s.signedIn && c.files.length);
+    if (changesRow.hidden) return;
+    changesRow.innerHTML = `<span class="lbl">${esc(W.changedTitle)}</span>` + c.files.map((f, i) =>
+      `<button type="button" data-i="${i}" title="${esc(`${W.changedOpen}\n${f.path}`)}">${esc(f.name)}</button>`).join("")
+      + `<button type="button" id="undo" ${s.busy ? "disabled" : ""} title="${esc([c.undone ? W.redoHint : W.undoHint, c.commands ? W.undoCommands : ""].filter(Boolean).join("\n"))}">${c.undone ? "↷" : "↶"} ${esc(c.undone ? W.redo : W.undo)}</button>`
+      + (c.commands ? `<span class="note">${esc(W.undoCommands)}</span>` : "");
+    changesRow.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => vscode.postMessage({ type: "diff", i: Number(b.dataset.i) }));
+    $("undo").onclick = () => vscode.postMessage({ type: "undo" });
   }
 
   // This conversation's permissions: a button, and its box under the row.
@@ -272,10 +297,12 @@
   const permLabel = (p) => W.permissions + (p.inside === "free" ? "" : `: ${p.inside === "ask" ? W.permAskOut : W.permRead}`) + (p.grants.length ? ` (${p.grants.length})` : "");
 
   function render(s) {
+    root = s.folder ? s.folder.path : "";
     tabs(s);
     folder(s);
     permissions(s);
     pages(s);
+    changes(s);
     if (!s.signedIn) {
       // Signed in by the machine (MaQI's key file): nothing to click here.
       log.innerHTML = s.interactive === false ? `<div class="welcome"><p>${esc(W.platformOnly)}</p></div>`

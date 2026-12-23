@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { t, type Lang } from "../core/i18n.ts";
+import { pythonFor } from "./python.ts";
 import { isMarimo, marimoCandidates, pageHtml, showable } from "../core/render.ts";
 
 const EXPORT_TIMEOUT_MS = 15 * 60_000;
@@ -95,7 +96,7 @@ export class RenderEditor implements vscode.CustomReadonlyEditorProvider {
     const out = join(tmpdir(), `${this.prefix}-render-${createHash("sha1").update(file).digest("hex").slice(0, 12)}.html`);
     const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))?.uri.fsPath ?? dirname(file);
     const setting = vscode.workspace.getConfiguration(this.prefix).get<string>("marimo");
-    const interpreter = vscode.workspace.getConfiguration("python").get<string>("defaultInterpreterPath");
+    const interpreter = await pythonFor(folder);
     let last = "";
     for (const marimo of marimoCandidates(setting, interpreter)) {
       const r = await run(marimo, ["export", "html", file, "-o", out, "--no-include-code"], folder);
