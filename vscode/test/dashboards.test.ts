@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { commandFor, Dashboards, dashboardsIn, freePort, kindOf } from "../src/core/dashboards.ts";
+import { commandFor, Dashboards, dashboardsIn, freePort, hasOwn, kindOf, pageOf } from "../src/core/dashboards.ts";
 
 const python = fileURLToPath(new URL("./fixtures/fake-python.sh", import.meta.url));
 const ST = "import streamlit as st\n", MO = "import marimo\napp = marimo.App()\n";
@@ -69,4 +69,19 @@ test("started once, stopped, and a failure says the program's own words", async 
   await assert.rejects(runs.start({ ...d, kind: "marimo" }, project, await freePort(), "h", { python }), /No module named marimo/);
   assert.equal(runs.state(d.file), "stopped");
   runs.dispose();
+});
+
+test("a dashboard named after its folder takes the standard name; the newer of the two is kept", () => {
+  const top = mkdtempSync(join(tmpdir(), "bh-std-")), dir = join(top, "dashboards", "hormuz");
+  mkdirSync(dir, { recursive: true });
+  assert.equal(pageOf(top, "hormuz"), join(dir, "dashboard.html"));
+  assert.equal(pageOf(dir, "another-chat"), join(dir, "dashboard.html"), "in a dashboard's own folder, it is that one");
+  assert.equal(hasOwn(dir, "x", top), false);
+  writeFileSync(join(dir, "hormuz.html"), "1");
+  assert.equal(hasOwn(dir, "x", top), true);
+  assert.deepEqual(readdirSync(dir), ["dashboard.html"]);
+  writeFileSync(join(dir, "hormuz.html"), "2");   // built again by a recipe of before
+  utimesSync(join(dir, "hormuz.html"), new Date(), new Date(Date.now() + 1000));
+  hasOwn(dir, "x", top);
+  assert.deepEqual([readdirSync(dir), readFileSync(join(dir, "dashboard.html"), "utf8")], [["dashboard.html"], "2"]);
 });
