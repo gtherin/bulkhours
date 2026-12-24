@@ -10,7 +10,7 @@
 // read what comes next: the share gets a new key each time its people change.
 // Until 1.3 a share was a readable copy in a team's folder: see oldShares.
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { keysAt, openMine, seal, sealFor, unseal, type Keys } from "./sealed.ts";
 
@@ -95,6 +95,11 @@ const labelOf = (place: string, file: string): string => `${basename(place)}/${b
 export const chatIn = (s: { place: string }): string => join(s.place, "chat.jsonl");
 export const DASHBOARD = "dashboard.html";
 export const pageIn = (s: { place: string }): string => join(s.place, DASHBOARD);
+// What the page is built from (media/dashboard): its drawing and its numbers
+// travel with it both ways, so that whoever may edit can build it again and a
+// change to a graph outlives the owner's next build. The owner's build.py goes
+// to the others only: theirs never replaces it (together.ts takePage).
+export const DRAWING = "page.html", PARTS = [DRAWING, "data.json"], BUILD = "build.py";
 // Where those who may edit put their turns (together.ts).
 export const turnsDir = (s: { place: string }): string => join(s.place, "turns");
 
@@ -103,10 +108,17 @@ export const openIn = (s: Sealed, file: string): Buffer | undefined => (s.keys.l
 export const putIn = (s: Sealed, file: string, content: string | Buffer): void => put(file, seal(s.keys[0], labelOf(s.place, file), content));
 
 // A page keeps its time: the last written of the versions is the one shown.
+// Read as what it is, never through a link: an assistant locked to the folder
+// could leave one there to a file of the person's home, and this is not locked.
 export function givePageIn(s: Sealed, from: string, to: string): void {
-  const { atime, mtime } = statSync(from);
-  putIn(s, to, readFileSync(from));
-  utimesSync(to, atime, mtime);
+  let fd: number;
+  try { fd = openSync(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return;
+    putIn(s, to, readFileSync(fd));
+    utimesSync(to, st.atime, st.mtime);
+  } finally { closeSync(fd); }
 }
 export function takeFrom(s: Sealed, from: string, to: string): boolean {
   const { atime, mtime } = statSync(from), content = openIn(s, from);
@@ -193,6 +205,7 @@ export function share(hub: Hub, item: Item, people: string[], writers: string[] 
   putIn(s, chatIn(s), contentOf(item.file));
   const page = existsSync(pageIn(s)) ? openIn(s, pageIn(s)) : undefined;
   if (page) { const { atime, mtime } = statSync(pageIn(s)); putIn(s, pageIn(s), page); utimesSync(pageIn(s), atime, mtime); }
+  for (const f of [...PARTS, BUILD].map((x) => join(s.place, x))) { const part = existsSync(f) ? openIn(s, f) : undefined; if (part) putIn(s, f, part); }
   const turns = turnsDir(s);
   if (writers.length && !existsSync(turns)) mkdirSync(turns);
   if (existsSync(turns)) chmodSync(turns, writers.length ? 0o1777 : 0o755);
@@ -214,7 +227,10 @@ export function refresh(hub: Hub, shares: Share[], pageOf: (source: string) => s
       if ([...s.people, ...s.writers].some((who) => keyOf(hub, who) !== s.sealedTo[who])) putCard(hub, s);
       if (statSync(s.source).mtimeMs > statSync(chatIn(s)).mtimeMs) putIn(s, chatIn(s), contentOf(s.source));
       const page = pageOf(s.source), at = page && statSync(page, { throwIfNoEntry: false })?.mtimeMs;
-      if (at && at > (statSync(pageIn(s), { throwIfNoEntry: false })?.mtimeMs ?? 0)) givePageIn(s, page, pageIn(s));
+      if (at && at > (statSync(pageIn(s), { throwIfNoEntry: false })?.mtimeMs ?? 0)) {
+        for (const f of [...PARTS, BUILD]) { const from = join(dirname(page), f), to = join(s.place, f); if (existsSync(from)) givePageIn(s, from, to); else rmSync(to, { force: true }); }
+        givePageIn(s, page, pageIn(s));
+      } else if (at) for (const f of [...PARTS, BUILD]) { const from = join(dirname(page), f), to = join(s.place, f); if (existsSync(from) && !existsSync(to)) givePageIn(s, from, to); }      // shared before 1.8.5
     } catch { /* kept as it was */ }
   }
 }

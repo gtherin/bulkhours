@@ -14,7 +14,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { promptImages, promptText, turnLines, type Conversation, type Line } from "./conversationStore.ts";
-import { accounts, DASHBOARD, givePageIn, openIn, pageIn, putIn, takeFrom, turnsDir, withoutKeys, type Me, type Share } from "./sharing.ts";
+import { accounts, BUILD, DASHBOARD, givePageIn, openIn, pageIn, PARTS, putIn, takeFrom, turnsDir, withoutKeys, type Me, type Share } from "./sharing.ts";
 import { addUserPrompt, applyUpdate, type Transcript } from "./transcript.ts";
 import { realPlace } from "./workingFolder.ts";
 
@@ -180,8 +180,9 @@ export function givePage(s: Share, n: number, dir: string, since: number): void 
   const page = join(dir, DASHBOARD), build = join(dir, "build.py");
   if (s.mine || !((statSync(page, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= since)) return;
   const to = fileOf(s, n), uid = lstatSync(to).uid;
-  for (const f of readdirSync(turnsDir(s)).filter((x) => /^\d+\.(html|py)$/.test(x)).map((x) => join(turnsDir(s), x))) if (lstatSync(f).uid === uid) unlinkSync(f);
+  for (const f of readdirSync(turnsDir(s)).filter((x) => /^\d+\.(html|py|page\.html|data\.json)$/.test(x)).map((x) => join(turnsDir(s), x))) if (lstatSync(f).uid === uid) unlinkSync(f);
   if (existsSync(build)) givePageIn(s, build, to.replace(/jsonl$/, "py"));
+  for (const f of PARTS) if (existsSync(join(dir, f))) givePageIn(s, join(dir, f), to.replace(/jsonl$/, f));
   givePageIn(s, page, to.replace(/jsonl$/, "html"));
 }
 
@@ -195,9 +196,9 @@ export function takePage(s: Share, dir: string, etc?: string): string {
   if (!now) return "";
   mkdirSync(dir, { recursive: true });
   if (had && readFileSync(page).equals(now)) { utimesSync(page, new Date(), new Date(p.at)); return ""; }
-  const recipe = p.file.replace(/html$/, "py"), st = p.file === pageIn(s) ? undefined : lstatSync(recipe, { throwIfNoEntry: false });
+  const owners = p.file === pageIn(s), recipe = owners ? join(s.place, BUILD) : p.file.replace(/html$/, "py"), st = lstatSync(recipe, { throwIfNoEntry: false });
   if (had) renameSync(page, join(dir, "dashboard.previous.html"));
-  if (st?.isFile() && st.uid === lstatSync(p.file).uid) {
+  if (st?.isFile() && st.uid === lstatSync(p.file).uid && !(owners && s.mine)) {
     // The owner's stays: theirs would run with the owner's access, so it is
     // laid beside it, to be read.
     if (s.mine) takeFrom(s, recipe, join(dir, PROPOSED));
@@ -205,6 +206,14 @@ export function takePage(s: Share, dir: string, etc?: string): string {
       if (existsSync(join(dir, "build.py"))) renameSync(join(dir, "build.py"), join(dir, "build.previous.py"));
       takeFrom(s, recipe, join(dir, "build.py"));
     }
+  }
+  // Its drawing and numbers too: text put into the page, which is shown apart.
+  for (const f of PARTS) {
+    const from = owners ? join(s.place, f) : p.file.replace(/html$/, f), mine = join(dir, f), its = lstatSync(from, { throwIfNoEntry: false });
+    const content = its?.isFile() && its.uid === lstatSync(p.file).uid && its.size <= MAX_BYTES ? openIn(s, from) : undefined;
+    if (!content || (existsSync(mine) && readFileSync(mine).equals(content))) continue;
+    if (existsSync(mine)) renameSync(mine, join(dir, f.replace(".", ".previous.")));
+    takeFrom(s, from, mine);
   }
   takeFrom(s, p.file, page);
   return p.by;

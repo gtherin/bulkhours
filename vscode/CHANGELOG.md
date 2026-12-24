@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.5 — 2026-12-24
+
+- A shared dashboard comes with what builds it (page.html, data.json, build.py), encrypted like the rest: whoever may edit can build it again, and their change to a graph stays when its owner builds the page. Their build.py is still never run by the owner, only shown.
+- A link in a dashboard's folder is never followed when it is shared.
+
 ## 1.8.4 — 2026-12-24
 
 - Thinking takes less room: its last three lines while it goes on, then one line; a click shows it whole.

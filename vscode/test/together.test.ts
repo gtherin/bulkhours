@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ConversationStore, type Line } from "../src/core/conversationStore.ts";
@@ -71,15 +71,24 @@ test("the dashboard is one for all: the last version by who may edit; a reader's
   const now = Date.now(), write = (d: string, text: string, at: number) => { writeFileSync(join(d, "dashboard.html"), text); utimesSync(join(d, "dashboard.html"), new Date(at), new Date(at)); };
   const page = (d: string) => readFileSync(join(d, "dashboard.html"), "utf8");
   assert.equal(takePage(s, theirs, home), "", "none yet");
-  write(mine, "first", now - 9000);
+  write(mine, "first", now - 9000); writeFileSync(join(mine, "page.html"), "drawing 1"); writeFileSync(join(mine, "data.json"), "[1]"); writeFileSync(join(mine, "build.py"), "ann's");
+  const drawing = (d: string, f = "page.html") => readFileSync(join(d, f), "utf8");
   refresh(at(ann), sharesIn(at(ann)), () => join(mine, "dashboard.html"));
   assert.deepEqual([takePage(s, theirs, home), page(theirs), takePage(s, theirs, home)], ["ann", "first", ""]);
+  assert.deepEqual(["page.html", "data.json", "build.py"].map((f) => drawing(theirs, f)), ["drawing 1", "[1]", "ann's"], "with what builds it");
+  assert.ok(!readFileSync(join(s.place, "page.html"), "utf8").includes("drawing"), "sealed");
   claim(s, ben, 0, ask("change it"), home);
   givePage(s, 1, theirs, now);
   assert.deepEqual(readdirSync(dir), ["0001.jsonl"], "not changed in this turn: nothing given");
-  write(theirs, "second", now + 10); writeFileSync(join(theirs, "build.py"), "ben's");
+  write(theirs, "second", now + 10); writeFileSync(join(theirs, "build.py"), "ben's"); writeFileSync(join(theirs, "page.html"), "drawing 2");
   givePage(s, 1, theirs, now);
+  // A link left in the folder is not followed: what it leads to is not given.
+  const secret = join(mkdtempSync(join(tmpdir(), "home-")), "secret"); writeFileSync(secret, "ben's private file");
+  unlinkSync(join(theirs, "data.json")); symlinkSync(secret, join(theirs, "data.json"));
+  givePage(s, 1, theirs, now);
+  assert.deepEqual(readdirSync(dir).sort(), ["0001.html", "0001.jsonl", "0001.page.html", "0001.py"]);
   assert.deepEqual([takePage(s, mine, home), page(mine), readFileSync(join(mine, "build.py"), "utf8"), readFileSync(join(mine, "dashboard.previous.html"), "utf8")], ["ben", "second", "ben's", "first"]);
+  assert.deepEqual([drawing(mine), drawing(mine, "page.previous.html")], ["drawing 2", "drawing 1"], "his change is in the owner's next build");
   // Named as cat's, who may only read: as its turn, it does not count.
   putIn(s, join(dir, "0002.jsonl"), '{"t":"by","by":"cat"}\n{"t":"stop","reason":"end_turn"}\n');
   putIn(s, join(dir, "0002.html"), "third"); utimesSync(join(dir, "0002.html"), new Date(now + 5000), new Date(now + 5000));
