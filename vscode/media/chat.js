@@ -309,7 +309,7 @@
     const live = s.running || [];
     const pill = (attr, title, inside, cls = "") => `<button type="button" class="pill2 ${cls}" ${attr} title="${esc(title)}">${inside}</button>`;
     const strict = !p ? "" : p.inside === "ask" ? W.permShortAsk : p.inside === "read" ? W.permShortRead : "";
-    const allowed = !p ? "" : `${W.permInside}: ${{ free: W.permFree, ask: W.permAsk, read: W.permRead }[p.inside]}\n${W.permOutside}: ${p.outside === "ask" ? W.permAskOut : W.permRefuse}${p.grants.length ? `\n${W.permAlways}: ${p.grants.length}` : ""}`;
+    const allowed = !p ? "" : `${W.permInside}: ${{ free: W.permFree, ask: W.permAsk, read: W.permRead }[p.inside]}\n${W.permOutside}: ${p.outside === "ask" ? W.permAskOut : W.permRefuse}${p.grants.length ? `\n${W.permAlways}: ${p.grants.length}` : ""}${!s.theirs && s.sharedWith?.some((x) => x.writes) ? `\n${W.permOthers}` : ""}`;
     const place = s.reading ? `<span class="only">${EYE}${esc(W.readOnly)}</span>`
       : s.folder?.fixed ? `<span class="only" title="${esc(chosen ? `${W.folderFixed}\n${s.folder.path}` : W.folderNoneHint)}">${SHIELD}${esc(chosen ? s.folder.name : W.folderNone)}</span>`
       : !chosen ? pill('id="choose"', W.folderTitle, `${FOLDER}<span>${esc(W.folderChoose)}</span>`, "go")
@@ -388,7 +388,7 @@
       return;
     }
     form.hidden = $("meters").hidden = Boolean(s.reading);
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const atBottom = low();
     const switched = s.tab !== shownTab;
     if (switched) { shownTab = s.tab; shown = s.transcript.length; }
     if (s.transcript.length < shown) { shown = 0; for (const id of folds.keys()) if (id.startsWith(`${s.tab}/`)) folds.delete(id); }
@@ -424,6 +424,7 @@
     drawActivity();
     drawAsks(s.asks || []);
     if (atBottom || (s.asks || []).length || switched) log.scrollTop = log.scrollHeight;
+    showDown();
     busy = s.busy;
     drawLater();
     go.classList.toggle("stop", busy);
@@ -471,8 +472,10 @@
   // -- pasted pictures ---------------------------------------------------------
   const MAX_IMAGES = 4, MAX_BYTES = 5 * 1024 * 1024;
   let pasted = [];
+  function keep() { vscode.setState?.({ text: input.value, images: pasted }); }
 
   function drawThumbs() {
+    keep();
     thumbs.hidden = !pasted.length;
     thumbs.innerHTML = pasted.map((p, i) =>
       `<span class="thumb">${picture(`data:${p.mimeType};base64,${p.data}`)}<button type="button" data-i="${i}" title="${esc(W.removeImage)}">×</button></span>`).join("");
@@ -511,8 +514,17 @@
   later.title = W.sendLater;
   later.setAttribute("aria-label", W.sendLater);
   function drawLater() { later.hidden = !busy || !input.value.trim(); }
-  function grow() { drawLater(); input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; }
+  // Back to the last message, offered only when it is out of sight.
+  function low() { return log.scrollHeight - log.scrollTop - log.clientHeight < 40; }
+  function showDown() { $("down").hidden = low(); }
+  $("down").innerHTML = ARROW;
+  $("down").onclick = () => log.scrollTo({ top: log.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  log.addEventListener("scroll", showDown, { passive: true });
+  new ResizeObserver(showDown).observe(log);
+  function grow() { keep(); drawLater(); input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; }
   input.addEventListener("input", grow);
+  const written = vscode.getState?.();
+  if (written) { input.value = written.text || ""; pasted = written.images || []; grow(); drawThumbs(); }
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     if (!input.value.trim()) return;

@@ -10,7 +10,7 @@ import { KeptSession, type Keep } from "../core/keptSession.ts";
 import { agentHome, launchFor, locked, type Lock, type AgentSpec } from "../core/agents.ts";
 import { defaults, filesOf, inside, judge, openTo, realPlace, type Action, type Grant, type Permissions, type Rules, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
-import { hasOwn, pageOf } from "../core/dashboards.ts";
+import { hasOwn, pageOf, renamedBoard } from "../core/dashboards.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -18,7 +18,7 @@ import { basename, dirname, join } from "node:path";
 import { MESSAGES, Said, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, answered, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
-import { condensed, type Conversation, type ConversationStore, type Line, type Opened, type Status } from "../core/conversationStore.ts";
+import { condensed, slug, type Conversation, type ConversationStore, type Line, type Opened, type Status } from "../core/conversationStore.ts";
 import { claim, finish, givePage, LIVE_MS, PROPOSED, sayWaiting, soFar, takeIn, takePage, unheard, type Waiting } from "../core/together.ts";
 import type { Me, Share } from "../core/sharing.ts";
 import type { KeySource } from "./credentials.ts";
@@ -65,6 +65,7 @@ export interface TabHost {
   keep(): Promise<Keep | undefined>;
   // Something the panel shows changed in this tab.
   changed(tab: Tab): void;
+  boardMoved(from: string, to: string): void;
   // A turn is running (each minute) or has ended: the budget is read again.
   turnTick(): void;
   turnEnded(): void;
@@ -213,7 +214,7 @@ export class Tab {
     this.reading = { owner: s.owner, file: s.file, stamp, ended: false, mayWrite, several: s.writers.length > 0 };
   }
 
-  private follows(o: Opened): void { this.turn = o.turn; this.lastBy = o.by; this.shared = o.shared; this.board = o.board; }
+  private follows(o: Opened): void { this.turn = o.turn; this.lastBy = o.by; this.shared = o.shared; this.board = o.board; this.titles = o.titles; }
 
   // No longer one side of a shared chat: said, and this record goes on alone.
   leaveShared(): void {
@@ -238,6 +239,16 @@ export class Tab {
     if (this.board && !this.reading) return this.board;
     if (this.folder && this.name && !tooWide(this.folder, homedir()) && !this.reading) return dirname(pageOf(this.folder, this.name));
     return s && !s.mine ? this.host.store.pagesDir(s.file) : "";
+  }
+
+  // Its folder goes by the chat's name, once nobody works in it.
+  private titles: string[] = [];
+  private nameBoard(): void {
+    const title = this.titles.at(-1), dir = this.lock || this.reading || !title ? "" : this.pageDir();
+    const to = dir && this.folder && inside(dir, this.folder) && renamedBoard(dir, [this.name, ...this.titles.map(slug)], slug(title!));
+    if (!to) return;
+    this.useDashboard(to);
+    this.host.boardMoved(join(dir, "dashboard.html"), join(to, "dashboard.html"));
   }
 
   // The others' last version of it; said when it changed under this person.
@@ -298,6 +309,7 @@ export class Tab {
     this.asked = undefined;
     this.turn = 0;
     this.lastBy = this.shared = this.board = "";
+    this.titles = [];
     this.wasTogether = false;
     this.conversation = undefined;
     this.prime = false;
@@ -322,6 +334,8 @@ export class Tab {
     // Nothing said yet, no record: it takes the name when it starts.
     if (this.conversation) this.name = this.host.store.rename(this.conversation.file, title);
     this.title = title.trim();
+    this.titles.push(this.title);
+    if (!this.busy && !this.elsewhere && this.conversation) this.nameBoard();
   }
 
   // What a monitoring page reads of this session (its run directory's
@@ -416,6 +430,7 @@ export class Tab {
   async send(text: string, pasted: Pasted[] = [], written = false, waited?: number): Promise<void> {
     if (this.reading || !text.trim()) return;
     if (this.busy || this.elsewhere) return this.wait(text, pasted, waited);
+    this.nameBoard();
     if (await this.exchange(text, pasted, written, waited) && !this.held) await this.next();
   }
 

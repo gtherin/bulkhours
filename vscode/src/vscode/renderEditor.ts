@@ -83,6 +83,14 @@ export async function showLink(url: string): Promise<void> {
   }
 }
 
+// Its folder has another name: an open tab goes on at the new place.
+export function movePage(from: string, to: string, lang: Lang, sharing: PageSharing): void {
+  const panel = open.get(from);
+  if (!panel) return;
+  panel.dispose();
+  showPage(to, lang, sharing);
+}
+
 export class RenderEditor implements vscode.CustomReadonlyEditorProvider {
   private readonly prefix: string;
   private readonly lang: Lang;
