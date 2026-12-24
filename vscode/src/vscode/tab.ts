@@ -66,6 +66,8 @@ export interface TabHost {
   // Something the panel shows changed in this tab.
   changed(tab: Tab): void;
   boardMoved(from: string, to: string): void;
+  // Its dashboard may have changed: by whom, for which question.
+  boardChanged(tab: Tab, by: string, why: string): void;
   // A turn is running (each minute) or has ended: the budget is read again.
   turnTick(): void;
   turnEnded(): void;
@@ -255,6 +257,7 @@ export class Tab {
   catchUpPage(s: Share): boolean {
     const dir = this.busy ? "" : this.pageDir(s), by = dir && takePage(s, dir, this.host.etc);
     if (by && !this.reading) this.transcript = addNotice(this.transcript, t(this.host.lang, "dashboardChanged", { who: by }));
+    if (by) this.host.boardChanged(this, by, "");
     return Boolean(by);
   }
 
@@ -521,6 +524,8 @@ export class Tab {
     this.busy = false;
     this.activity = null;
     clearInterval(this.activityTimer);
+    const last = this.transcript.filter((e) => e.kind === "user").at(-1);
+    this.host.boardChanged(this, this.host.me.username, last?.kind === "user" ? last.text : "");
     this.host.changed(this);
     this.host.turnEnded();
     this.armIdle();

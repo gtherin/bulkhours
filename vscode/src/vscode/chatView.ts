@@ -13,7 +13,8 @@ import { starterOf, Tab, type Pasted, type TabHost } from "./tab.ts";
 import { pythonFor } from "./python.ts";
 import { avatarData, type FileRef } from "../core/fileLinks.ts";
 import type { PageState } from "../core/render.ts";
-import { movePage, showLink, showPage, tellPages, type PageSharing } from "./renderEditor.ts";
+import { Versions } from "../core/versions.ts";
+import { movePage, showLink, showPage, tellPages, versionKept, type PageHistory, type PageSharing } from "./renderEditor.ts";
 import { userInfo } from "node:os";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
@@ -103,7 +104,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     this.ctx = ctx;
     this.school = school;
     this.sharing = { media: join(ctx.extensionPath, "media"), accent: school.accent, of: (file) => this.pageState(file), title: (file) => this.pageTitle(file),
-      ask: (file) => { const tab = this.tabOf(file); return tab ? this.share(tab) : Promise.resolve(); }, latest: () => this.follow() };
+      ask: (file) => { const tab = this.tabOf(file); return tab ? this.share(tab) : Promise.resolve(); }, latest: () => this.follow(), history: (file) => this.pageHistory(file) };
     this.creds = creds;
     this.log = log;
     this.lang = lang;
@@ -984,6 +985,28 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   boardMoved(from: string, to: string): void {
     this.dashboardsCache = this.boardCache = undefined;
     movePage(from, to, this.lang, this.sharing);
+  }
+  // Its dashboard's versions: by the chat's name, which it keeps when renamed.
+  private versionsOf(tab: Tab): Versions | undefined {
+    const dir = tab.name && !tab.reading ? tab.pageDir(this.theirsIn(tab)) : "";
+    return dir ? new Versions(join(this.stateDir, "versions", `${tab.name}.git`), dir) : undefined;
+  }
+  boardChanged(tab: Tab, by: string, why: string): void {
+    const file = join(tab.pageDir(this.theirsIn(tab)), DASHBOARD);
+    this.versionsOf(tab)?.keep(by, why).then(() => versionKept(file), (e: Error) => this.log.append(`dashboard version not kept: ${e.message}\n`));
+  }
+  private pageHistory(file: string): PageHistory | undefined {
+    const tab = this.tabOf(file), versions = tab && this.versionsOf(tab), me = this.me.username;
+    if (!tab || !versions) return undefined;
+    const when = (at: number) => new Date(at).toLocaleString(this.lang, { dateStyle: "medium", timeStyle: "short" });
+    return {
+      // One changed outside a chat's answer counts too.
+      list: async () => { if (!tab.busy) await versions.keep(me, ""); return versions.list(); },
+      page: (id) => versions.page(id),
+      said: (v) => [when(v.at), v.by, v.why].filter(Boolean).join(" · "),
+      // A colleague's is theirs to take back; not under an assistant at work.
+      ...(tab.shared || tab.busy ? {} : { use: async (v) => { await versions.use(v.id, me, t(this.lang, "pageBack", { when: when(v.at) })); this.follow(); } }),
+    };
   }
   changed(tab: Tab): void {
     this.note(tab);

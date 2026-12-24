@@ -9,7 +9,8 @@ import { basename, dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { t, type Lang } from "../core/i18n.ts";
 import { pythonFor } from "./python.ts";
-import { barHtml, isMarimo, marimoCandidates, pageHtml, showable, type PageState } from "../core/render.ts";
+import type { Version } from "../core/versions.ts";
+import { barHtml, isMarimo, marimoCandidates, pageHtml, showable, type PageState, type PageVersions } from "../core/render.ts";
 
 const EXPORT_TIMEOUT_MS = 15 * 60_000;
 
@@ -27,13 +28,19 @@ function run(cmd: string, args: string[], cwd: string): Promise<Result & { missi
 // shown again when the file changes. One tab per page.
 const open = new Map<string, vscode.WebviewPanel>();
 // Who a page is shared with, and the question that changes it: the chat's own.
-export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; title: (file: string) => string | undefined; ask: (file: string) => Promise<void>; latest: () => void };
+export type PageSharing = { media: string; accent: string; of: (file: string) => PageState; title: (file: string) => string | undefined; ask: (file: string) => Promise<void>; latest: () => void;
+  history: (file: string) => PageHistory | undefined };
+// A dashboard's versions, the present one last. No `use`: a colleague's, looked at only.
+export type PageHistory = { list: () => Promise<Version[]>; page: (id: string) => Promise<string>; use?: (v: Version) => Promise<void>; said: (v: Version) => string };
+// Open pages, to say a version was kept, and which one each shows.
+const looks = new Map<string, { again: () => Promise<void>; shown: () => PageVersions | undefined }>();
+export const versionKept = (file: string): void => { void looks.get(file)?.again(); };
 const told = new Map<string, string>();
 export function tellPages(sharing: PageSharing): void {
   for (const [file, panel] of open) {
     const title = sharing.title(file);
     if (title && title !== panel.title) panel.title = title;
-    const state = sharing.of(file), now = JSON.stringify(state);
+    const state = { ...sharing.of(file), versions: looks.get(file)?.shown() }, now = JSON.stringify(state);
     if (told.get(file) === now) continue;
     told.set(file, now);
     void panel.webview.postMessage({ type: "people", state });
@@ -49,25 +56,52 @@ export function showPage(file: string, lang: Lang, sharing: PageSharing, title =
   const asset = (name: string) => readFileSync(join(sharing.media, name), "utf8");
   const parts = { people: asset("people.js"), page: asset("page.js"), css: asset("people.css") };
   let drawn = 0;                      // the same page again is drawn again only if its text differs
-  const draw = (): void => {
+  let versions: Version[] = [], at = "";      // "": the present one
+  const shown = (): PageVersions | undefined => {
+    const n = at ? versions.findIndex((v) => v.id === at) : versions.length - 1, v = versions[n];
+    if (!v || versions.length < 2) return undefined;
+    const said = sharing.history(file)?.said(v) ?? "";
+    return { text: `${n + 1} / ${versions.length}`, about: said, older: t(lang, "pageOlder"), newer: t(lang, "pageNewer"), first: n === 0, last: !at,
+      use: at && sharing.history(file)?.use ? t(lang, "pageUse") : "" };
+  };
+  const again = async (): Promise<void> => {
+    try { versions = await sharing.history(file)?.list() ?? []; } catch { versions = []; }     // no git here: the page alone
+    if (at && !versions.some((v) => v.id === at)) { at = ""; draw(); }
+    if (open.get(file) === panel) tellPages(sharing);
+  };
+  looks.set(file, { again, shown });
+  const go = async (id: string): Promise<void> => {
+    const old = id && id !== versions.at(-1)?.id ? await sharing.history(file)?.page(id) : undefined;
+    at = old === undefined ? "" : id;
+    draw(old);
+  };
+  const draw = (old?: string): void => {
     try {
-      const state = sharing.of(file);
+      const state = { ...sharing.of(file), versions: shown() };
       told.set(file, JSON.stringify(state));
-      panel.webview.html = pageHtml(readFileSync(file, "utf8"), `${panel.webview.asWebviewUri(dir).toString()}/`, panel.webview.cspSource, barHtml(parts, sharing.accent, state, t(lang, "pageReload"))) + `<!-- ${++drawn} -->`;
+      panel.webview.html = pageHtml(old ?? readFileSync(file, "utf8"), `${panel.webview.asWebviewUri(dir).toString()}/`, panel.webview.cspSource, barHtml(parts, sharing.accent, state, t(lang, "pageReload"))) + `<!-- ${++drawn} -->`;
     } catch (e) {
       panel.webview.html = `<body><pre>${t(lang, "renderUnreadable", { message: (e as Error).message }).replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</pre>`;
     }
   };
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, basename(file)));
-  watcher.onDidChange(draw);
-  watcher.onDidCreate(draw);          // replaced whole, as a shared page is
+  // Not under someone looking at an earlier version.
+  const changed = (): void => { if (!at) draw(); void again(); };
+  watcher.onDidChange(changed);
+  watcher.onDidCreate(changed);       // replaced whole, as a shared page is
   open.set(file, panel);
   panel.webview.onDidReceiveMessage((m) => { 
     if (m?.type === "share") void sharing.ask(file);
-    if (m?.type === "reload") { sharing.latest(); draw(); }
+    if (m?.type === "reload") { at = ""; sharing.latest(); draw(); }
+    const n = at ? versions.findIndex((v) => v.id === at) : versions.length - 1, use = sharing.history(file)?.use;
+    const failed = (e: Error): void => { void vscode.window.showErrorMessage(e.message); };
+    if (m?.type === "older" && n > 0) go(versions[n - 1].id).catch(failed);
+    if (m?.type === "newer" && at) go(versions[n + 1]?.id ?? "").catch(failed);
+    if (m?.type === "use" && at && use) use(versions[n]).then(() => go("")).then(again).catch(failed);
   });
-  panel.onDidDispose(() => { watcher.dispose(); open.delete(file); told.delete(file); });
+  panel.onDidDispose(() => { watcher.dispose(); open.delete(file); told.delete(file); looks.delete(file); });
   draw();
+  void again();
 }
 
 // A session's SERVED page (renders/<name>.url): an address on this machine

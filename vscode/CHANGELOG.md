@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0 — 2026-12-24
+
+- A dashboard has versions: its page, its numbers and the code that makes it are kept in git after each answer that changed them, and when a colleague's change arrives. The arrows on the page go through them; "Use this version" brings one back as a new version, so none is lost.
+- The versions stay with the person's chats, out of the project's own repository, and are not shared: colleagues get the present one.
+
 ## 1.8.6 — 2026-12-24
 
 - Up and down arrows in the message box bring back your earlier messages in this chat, and then what you were writing.
