@@ -20,7 +20,7 @@ import type { Key } from "../core/keys.ts";
 import { addNotice, addUserPrompt, answered, applyUpdate, runningTool, type Transcript } from "../core/transcript.ts";
 import { condensed, slug, type Conversation, type ConversationStore, type Line, type Opened, type Status } from "../core/conversationStore.ts";
 import { claim, finish, givePage, LIVE_MS, PROPOSED, sayWaiting, soFar, takeIn, takePage, unheard, type Waiting } from "../core/together.ts";
-import type { Me, Share } from "../core/sharing.ts";
+import { DRAWING, type Me, type Share } from "../core/sharing.ts";
 import type { KeySource } from "./credentials.ts";
 import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
 
@@ -669,10 +669,10 @@ export class Tab {
     const which = rules || python !== this.toldPython
       ? `[python: ${python}] The Python of this project. Run its code, tests and tools with it (${python} script.py, ${python} -m pytest), never with a bare python or pip.\n` : "";
     const page = this.hasDashboard() ? join(this.pageDir(), "dashboard.html") : "";
-    const beside = (f: string): boolean => Boolean(page) && existsSync(join(dirname(page), f)), state = [page, beside("build.py"), beside(PROPOSED)].join("|");
+    const beside = (f: string): boolean => Boolean(page) && existsSync(join(dirname(page), f)), state = [page, beside("build.py"), beside(PROPOSED), beside(DRAWING), beside("data.json")].join("|");
     // Told again when its files change, and after a reload: an agent that
     // comes back has the rules of the day it began.
-    const board = page && (rules || state !== this.toldBoard) ? `[dashboard: ${page}] This conversation's dashboard, it exists. "The dashboard" means this page: work on it, make no other. A new tab or view is one more entry of \`views\` in its page.html, never another HTML file. What builds it stays beside it: never delete or move build.py, page.html or the scripts and data they read, during or after the work.${beside("build.py") ? ` build.py beside it writes it.${beside(PROPOSED) ? ` ${PROPOSED} is a colleague's changed version of it: never run it or copy it whole. To keep their change, read it and write the same drawing in build.py; anything in it that opens other files or the network is said to the person first.` : ""}` : " No build.py is beside it: find what writes it (README, tools, scripts) before you change it. Nothing does: first write build.py and page.html beside it again from the page itself, losing none of its tabs or data, and keep them."}\n` : "";
+    const board = page && (rules || state !== this.toldBoard) ? `[dashboard: ${page}] This conversation's dashboard, it exists. "The dashboard" means this page: work on it, make no other. A new tab or view is one more entry of \`views\` in its page.html, never another HTML file. What builds it stays beside it: never delete or move build.py, page.html or the scripts and data they read, during or after the work.${beside("build.py") ? ` build.py beside it writes it.${this.lock ? " It is its owner's: run it as it is to see a change. What goes back into the owner's page is what you change in page.html and data.json." : ""}${beside(PROPOSED) ? ` ${PROPOSED} is a colleague's changed version of it: never run it or copy it whole. To keep their change, read it and write the same drawing in build.py; anything in it that opens other files or the network is said to the person first.` : ""}` : this.lock && beside(DRAWING) ? " page.html beside it is its drawing without the data; its owner's build puts the two together. Make every change to a graph or a text the same way in both files: one made in dashboard.html alone is lost at the owner's next build." : " No build.py is beside it: find what writes it (README, tools, scripts) before you change it. Nothing does: first write build.py and page.html beside it again from the page itself, losing none of its tabs or data, and keep them."}\n` : "";
     const note = this.tookBack + which + board + rules;
     this.toldBoard = state;
     this.toldPython = python;
