@@ -79,7 +79,7 @@
     return `<div class="head by">${by === s.me ? "" : `<span class="name">${esc(by)}</span>`}${clock(e.at)}<span class="face" title="${esc(by)}">${face({ avatar: (s.faces || {})[by] || "", name: by })}</span></div>`;
   }
   // Each entry, under its head: `enter` gives the new ones their arrival.
-  // Thinking is open, a command's output folded; what the person opens or
+  // Thinking and a command's output are folded; what the person opens or
   // closes stays so: the log is drawn again at every chunk of an answer.
   const folds = new Map();
   function folded(html, key) {
@@ -99,14 +99,21 @@
       let head = "";
       if (e.kind === "user") { ask = e; head = asker(e, s); }
       else if (ask && ask.model && e.kind !== "notice") { const by = label(ask.model, s); head = `<div class="head">${mark(by)}<span class="name">${esc(by)}</span>${clock(ask.done)}</div>`; ask = undefined; }
-      return head + folded(entry(e), `${s.tab}/${part}${i}`).replace(/^<(\w+) class="/, (m) => (enter(i) ? `${m}enter ` : m));
+      return head + folded(entry(e, s.busy && i === list.length - 1), `${s.tab}/${part}${i}`).replace(/^<(\w+) class="/, (m) => (enter(i) ? `${m}enter ` : m));
     }).join("");
   }
-  function entry(e) {
+  // Thinking, in short: its last lines while it goes on, then its first one.
+  // Read whole when opened.
+  function thought(text, live) {
+    const plain = text.replace(/[*_`#>]+/g, "").replace(/\n\s*\n/g, "\n").trim();
+    const short = live ? `<span class="tail"><span>${esc(plain.slice(-600))}</span></span>` : `<span class="gist">${esc(plain.split("\n")[0].slice(0, 200))}</span>`;
+    return `<details class="thought"><summary>${esc(W.thinking)} ${short}</summary>${markdown(text)}</details>`;
+  }
+  function entry(e, live) {
     switch (e.kind) {
       case "user": return `<div class="msg user">${(e.images || []).length ? `<div class="imgs">${e.images.map(picture).join("")}</div>` : ""}${inline(e.text)}</div>`;
       case "agent": return `<div class="msg agent">${markdown(e.text)}</div>`;
-      case "thought": return `<details class="thought" open><summary>${esc(W.thinking)}</summary>${markdown(e.text)}</details>`;
+      case "thought": return thought(e.text, live);
       case "plan": return `<ol class="plan">${e.entries.map((p) => `<li class="${p.status}">${esc(p.content)}</li>`).join("")}</ol>`;
       case "notice": return `<div class="notice">${esc(e.text)}</div>`;
       case "tool": return tool(e);
