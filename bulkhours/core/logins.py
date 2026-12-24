@@ -3,6 +3,7 @@ import time
 import IPython
 
 from . import firebase
+from . import gateka
 from . import installer
 from . import tools
 from . import colors
@@ -143,10 +144,14 @@ def init_env(packages=None, link=None, plt_style="default", **kwargs):
 
     quiet_mode = mode == "passive"
 
-    if "database" in kwargs:
-        cfg = firebase.init_database(kwargs)
-        info = init_prems(cfg)
-        info = f'<pre><font color="#212121">{info}</font></pre>'
+    if "database" in kwargs or kwargs.get("pass"):
+        try:
+            cfg = firebase.init_database(kwargs)
+            info = init_prems(cfg)
+            info = f'<pre><font color="#212121">{info}</font></pre>'
+        except gateka.Refused as refused:
+            cfg, info = kwargs, f'<span><font color="#F23030">{refused.message()}⚠️</font></span>'
+            print(f"⚠️ {refused.message()}")
 
     else:
         cfg = kwargs

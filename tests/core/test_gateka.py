@@ -1,0 +1,112 @@
+import io
+import json
+import urllib.error
+from argparse import Namespace
+
+import pytest
+
+from bulkhours.core import firebase, gateka, tools
+
+SHEET = {"email": "bob@x.org", "course": "hpc", "classroom": "toy", "sheet": "71Kernel", "exercises": ["a", "b"], "locked": False, "teacher": False}
+
+
+class Web:
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, request, timeout):
+        self.asked.append((request.get_method(), request.full_url[len(gateka.URL):], json.loads(request.data) if request.data else None))
+        answer = self.answers.pop(0)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(request.full_url, answer, "", {}, io.BytesIO(b"<html>"))
+        if isinstance(answer, tuple):
+            raise urllib.error.HTTPError(request.full_url, answer[0], "", {}, io.BytesIO(json.dumps({"refused": answer[1]}).encode()))
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(json.dumps(answer).encode())
+
+
+@pytest.fixture
+def start(monkeypatch, tmp_path):
+    monkeypatch.setattr(tools, "safe", lambda ext=False: str(tmp_path / "safe"))
+    monkeypatch.setattr(gateka.time, "sleep", lambda _: None)
+
+    def go(*answers, first=None, **sheet):
+        web = Web(first or {**SHEET, **sheet}, *answers)
+        monkeypatch.setattr(gateka.urllib.request, "urlopen", web)
+        return web, firebase.init_database({"pass": "a1.x", "database": "old", "language": "en"})
+    yield go
+    gateka.Session.current = None
+
+
+def start_refused(start):
+    start(first=(401, "pass"))
+
+
+def cell(**more):
+    return Namespace(**{"cell_id": "a", "subject": "hpc", "virtual_room": "toy", "notebook_id": "71Kernel", "user": "bob@x.org",
+                        "language": "en", "help": False, **more})
+
+
+def test_the_pass_fills_the_config(start):
+    _, cfg = start(locked=True)
+    assert (cfg["email"], cfg["subject"], cfg["virtual_room"], cfg["notebook_id"]) == ("bob@x.org", "hpc", "toy", "71Kernel")
+    assert cfg["71Kernel"]["is_locked"] == ";toy" and cfg["exercices"] == "a;b" and not tools.is_admin(cfg)
+
+
+def test_a_teacher_is_an_admin_with_the_classroom(start):
+    _, cfg = start(teacher=True, people=["bob@x.org", "zoe@x.org"])
+    assert tools.is_admin(cfg) and "zoe@x.org" in cfg["global"]["toy"]
+
+
+def test_a_retry_keeps_the_same_request(start, capsys):
+    web, _ = start({"answer": None, "correction": None}, {"answer": None, "correction": None}, OSError(), 502, {"update_time": "t"})
+    firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1", main_execution="1", atype="bkcode")
+    posts = [body for method, _, body in web.asked if method == "POST"]
+    assert len(posts) == 3 and len({body["request"] for body in posts}) == 1 and posts[0]["fields"]["answer"] == "1"
+    assert "submited" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer, said", [((409, "locked"), "anymore"), ((409, "published"), "published"), ((404, "unknown-exercise"), "does not exist"),
+                                          (413, "does not answer")])
+def test_a_refusal_is_said_and_nothing_else(start, capsys, answer, said):
+    start({"answer": None, "correction": None}, {"answer": None, "correction": None}, answer)
+    firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1")
+    out = capsys.readouterr().out
+    assert said in out and "submited" not in out
+
+
+def test_an_unreachable_server_is_said(start, capsys):
+    start(OSError(), OSError(), OSError())
+    firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1")
+    assert "does not answer" in capsys.readouterr().out
+
+
+def test_another_place_is_refused(start):
+    start()
+    with pytest.raises(gateka.Refused, match="classroom"):
+        firebase.get_solution_from_corrector("a", cinfo=cell(virtual_room="other"))
+
+
+def test_a_refused_pass_never_falls_back(start):
+    with pytest.raises(gateka.Refused):
+        start_refused(start)
+    with pytest.raises(gateka.Refused, match="no longer valid"):
+        firebase.get_solution_from_corrector("a", cinfo=cell())
+
+
+def test_the_pass_is_not_kept_in_the_config(start):
+    _, cfg = start()
+    assert "pass" not in cfg and "a1.x" not in open(tools.safe()).read()
+
+
+def test_settings_are_not_written_from_a_notebook(start):
+    _, cfg = start(teacher=True)
+    with pytest.raises(gateka.Refused):
+        firebase.save_config("global", cfg)
+
+
+def test_without_a_pass_the_old_way_is_used(monkeypatch):
+    gateka.Session.current = "left over"
+    monkeypatch.setattr("bulkhours.core.installer.get_tokens", lambda *a, **k: {})
+    assert firebase.init_database({"database": "x::y"}) is None and gateka.Session.current is None

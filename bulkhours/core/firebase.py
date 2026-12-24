@@ -3,7 +3,7 @@ import json
 import datetime
 import pandas as pd
 from argparse import Namespace
-from . import tools
+from . import gateka, tools
 from .tools import REF_USER
 
 
@@ -171,6 +171,8 @@ class DbClient:
     def collection(self, question=None, question_id=None, cinfo=None):
         if question_id is None:
             question_id = get_question_id(question, cinfo=cinfo)
+        if gateka.Session.current is not None:
+            return gateka.Session.current.collection(question_id)
         if DbDocument.data_base_cache is None:
             from google.cloud import firestore
 
@@ -193,8 +195,25 @@ def init_config(config_id, cfg):
     return cfg
 
 
+def init_from_pass(cfg):
+    gateka.Session.current = session = gateka.Session(cfg.pop("pass"))
+    if session.refused:
+        raise session.refused
+    settings = session.settings()
+    cfg["email"], cfg["subject"] = session.sheet["email"], session.sheet["course"]
+    cfg["virtual_room"], cfg["notebook_id"] = session.sheet["classroom"], session.sheet["sheet"]
+    notebook = {**DbDocument.compliant_fields["notebook"], **settings[cfg["notebook_id"]]}
+    cfg.update(notebook)
+    cfg["global"], cfg[cfg["notebook_id"]] = {**settings["global"], "subject": cfg["subject"]}, notebook
+    return tools.update_config(cfg)
+
+
 def init_database(cfg) -> None:
     from .installer import get_tokens
+
+    gateka.Session.current = None
+    if cfg.get("pass"):
+        return init_from_pass(cfg)
 
     tokens = get_tokens(cfg["database"], verbose=False)
     if len(tokens) == 0:
@@ -276,6 +295,7 @@ def update_if_possible(document, kwargs):
         document.set(kwargs)
 
 
+@gateka.told
 def send_answer_to_corrector(
     cinfo,
     update=True,
@@ -301,7 +321,7 @@ def send_answer_to_corrector(
         alias = alias.split(".")
         alias = alias[0] + "." + alias[1][0]
 
-    if cinfo.cell_id not in config[config.notebook_id]["exercices"]:
+    if gateka.Session.current is None and cinfo.cell_id not in config[config.notebook_id]["exercices"]:
         config[config["notebook_id"]]["exercices"] += ";" + cinfo.cell_id
         save_config(config.notebook_id, config)
 
