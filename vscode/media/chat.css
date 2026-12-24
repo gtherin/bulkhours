@@ -133,7 +133,12 @@ svg.model { flex: none; width: 20px; height: 20px; font-family: Inter, system-ui
 code { font-family: var(--vscode-editor-font-family); font-size: .95em; }
 .msg :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--vscode-textCodeBlock-background); }
 a { color: var(--vscode-textLink-foreground); }
-.thought { color: var(--muted); font-size: .92em; }
+.thought { color: var(--muted); font-size: .92em; max-width: 100%; }
+.thought .gist { display: inline-block; max-width: calc(100% - 7em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; opacity: .8; }
+/* Three lines, the newest at the bottom; the older ones leave by the top. */
+.thought .tail { display: flex; flex-direction: column; justify-content: flex-end; max-height: 4.5em; margin-top: 4px; overflow: hidden; line-height: 1.5; opacity: .8; }
+.thought .tail span { flex: none; white-space: pre-line; overflow-wrap: anywhere; }
+.thought[open] .gist, .thought[open] .tail { display: none; }
 .msg code.ref { cursor: pointer; color: var(--vscode-textLink-foreground); text-decoration: underline dotted; text-underline-offset: 2px; }
 .msg code.ref:hover { text-decoration-style: solid; }
 .thought summary, .tool summary { cursor: pointer; color: var(--muted); }

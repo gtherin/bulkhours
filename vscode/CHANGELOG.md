@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.4 — 2026-12-24
+
+- Thinking takes less room: its last three lines while it goes on, then one line; a click shows it whole.
+
 ## 1.8.3 — 2026-12-24
 
 - A renamed chat's dashboard folder takes its new name, at once or at the next question when an answer is being written.
