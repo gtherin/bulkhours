@@ -123,7 +123,7 @@ agent({ name: "fake-agent" })
       // As dsh does (measured 2026-12-23): the call is described in an
       // update, and the permission request names only its id.
       const toolCallId = `e${nextId++}`;
-      const rawInput = verb === "edit" ? { file_path: path.split("=")[0], content: "x", sandbox_permissions: "workspace-write" }
+      const rawInput = verb === "edit" ? { file_path: path.split("=")[0], content: path.split("=")[1] ?? "x", sandbox_permissions: "workspace-write" }
         : { command: text.slice(verb.length + 1), sandbox_permissions: verb === "full" ? "danger-full-access" : "workspace-write" };
       await client.notify(methods.client.session.update, { sessionId: params.sessionId,
         update: { sessionUpdate: "tool_call", toolCallId, title: verb === "edit" ? "write" : "bash", kind: "other", status: "in_progress", rawInput } });

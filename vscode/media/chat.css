@@ -162,6 +162,17 @@ a { color: var(--vscode-textLink-foreground); }
 .ask p { margin: 0 0 8px; }
 .ask pre { max-height: 14em; overflow: auto; margin: 0 0 8px; }
 .ask button { margin: 0 6px 4px 0; }
+.ask .proposal p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.ask .proposal .see { all: unset; cursor: pointer; font-weight: 600; color: var(--vscode-textLink-foreground); }
+.ask .proposal .see:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.ask .proposal pre { max-height: 24em; padding: 4px 0; white-space: pre; }
+.proposal .row { display: block; width: max-content; min-width: 100%; box-sizing: border-box; padding-right: 8px; }
+.proposal .row i { display: inline-block; width: 4ch; margin-right: 1ch; text-align: right; font-style: normal; color: var(--muted); user-select: none; }
+.proposal .row.add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(70, 160, 70, .16)); }
+.proposal .row.del { background: var(--vscode-diffEditor-removedLineBackground, rgba(200, 60, 60, .16)); }
+.proposal .row.gap { padding-left: 1ch; color: var(--muted); }
+.proposal .add { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.proposal .del { color: var(--vscode-gitDecoration-deletedResourceForeground); }
 
 /* the empty chat: a title and three questions to start from */
 .welcome { margin: auto 0; padding: 24px 6px; text-align: center; color: var(--muted); }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0 — 2026-12-24
+
+- "Show me each edit first" (the folder's button): the question shows the lines that would change, on the file as it is now, before anything is written. Apply, apply all in this answer, or refuse; in VS Code the file's name opens the whole change side by side. Questions about files outside the folder show it too, and those about notebook cells show the cell before and after.
+- A file that changed while the question was open is asked about again, with the change on its new text.
+- The choice is kept for the next chats and after a reload. Commands that write are asked about, but what they will write cannot be shown.
+
 ## 1.10.0 — 2026-12-24
 
 - In JupyterLab, the assistant reads, changes and runs notebook cells: on the notebook's own kernel, with the output written in the open notebook, and it reads the result (its pictures too, for models that see).

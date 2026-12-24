@@ -12,11 +12,12 @@ export type Decision = "allow" | "reject" | "ask";
 export type Why = "inside" | "outside" | "protected" | "noFolder" | "notebook" | "csv" | "data" | "named" | "unconfined" | "fullAccess" | "byChoice" | "cell";
 // `grant`: what "Always allow" would cover for this action - a folder, a file
 // or one exact command - and nothing when there is nothing to name.
-export type Grant = { kind: "folder" | "file" | "command" | "notebook"; of: string };
+export type Grant = { kind: "folder" | "file" | "command" | "notebook" | "answer"; of: string };
 export type Verdict = { decision: Decision; why: Why; target: string; grant?: Grant };
 export type Action = { title?: string | null; kind?: string | null; rawInput?: unknown; locations?: string[] };
 // What the person chose for one conversation (the Permissions button).
-export type Permissions = { inside: "free" | "ask" | "read"; outside: "ask" | "refuse"; grants: Grant[] };
+// `rest`: they accepted the edits still to come in the answer under way.
+export type Permissions = { inside: "free" | "ask" | "read"; outside: "ask" | "refuse"; grants: Grant[]; rest?: boolean };
 export const defaults = (): Permissions => ({ inside: "free", outside: "ask", grants: [] });
 
 const FILE_WRITE_TOOLS = new Set(["edit", "write", "multi_edit", "multiedit", "apply_patch", "create", "replace"]);
@@ -117,7 +118,7 @@ function decideFile(a: Action, target: string, folder: string, home: string, p: 
   const isData = (path: string) => partsOf(path, folder, home).includes("data");
   if (isData(parent) && !folders.some((g) => isData(g.of))) return ask("data", around);
   if (folders.length) return allow;
-  if (p.inside === "ask") return ask("byChoice", around);
+  if (p.inside === "ask" && !p.rest) return ask("byChoice", { kind: "answer", of: target });
   return field(a.rawInput, "sandbox_permissions") === "danger-full-access" ? ask("fullAccess") : allow;
 }
 

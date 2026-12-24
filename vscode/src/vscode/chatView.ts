@@ -33,7 +33,7 @@ type FromPanel =
   | { type: "send"; text: string; images?: Pasted[] } | { type: "model"; model: string }
   | { type: "compact" } | { type: "clear" } | { type: "pickAgent" }
   | { type: "choose"; agent: string; model?: string }
-  | { type: "permission"; id: number; optionId: string | null }
+  | { type: "permission"; id: number; optionId: string | null } | { type: "preview"; id: number; i: number }
   | { type: "tab"; id: number } | { type: "closeTab"; id: number } | { type: "rename"; id: number; title: string }
   | { type: "openFile"; path: string; line?: number; endLine?: number } | { type: "folder" }
   | { type: "dashboard"; file: string; stop?: boolean } | { type: "ownDashboard" } | { type: "share" } | { type: "openShared"; file: string } | { type: "continueShared" } | { type: "joinShared" } | { type: "undo" } | { type: "diff"; i: number }
@@ -69,6 +69,8 @@ const FOLLOW_MS = 5_000;
 // Whether something was said there is looked at more often: it costs a listing.
 const LOOK_MS = 700;
 // What the panel may ask while a colleague's chat is shown: nothing that acts in it.
+// Whether new chats show each edit before it is made.
+const ASKS_FIRST = "bulkhours.asksFirst";
 const NOT_LOCKED = new Set<FromPanel["type"]>(["folder", "permissions", "dashboard"]);
 const WHILE_READING = new Set<FromPanel["type"]>(["ready", "tab", "closeTab", "newChat", "openShared", "continueShared", "joinShared", "openFile", "openConversation", "signIn", "signInCode"]);
 
@@ -317,17 +319,22 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   private readonly sideText = new Map<string, string>();
   private readonly sides: vscode.Disposable;
   private get sideScheme(): string { return `${this.school.prefix}-before`; }
+  // One address per content: VS Code keeps what it read of an address.
+  private side(path: string, content: Buffer | string | null): vscode.Uri {
+    const query = createHash("sha1").update(path).update(content ?? "").digest("hex");
+    this.sideText.set(query, content?.toString("utf8") ?? "");
+    return vscode.Uri.from({ scheme: this.sideScheme, path, query });
+  }
   private async diff(tab: Tab, i: number): Promise<void> {
     const c = tab.changes.changed[i];
     if (!c) return;
-    // One address per content: VS Code keeps what it read of an address.
-    const side = (content: Buffer | null) => {
-      const query = createHash("sha1").update(c.path).update(content ?? "").digest("hex");
-      this.sideText.set(query, content?.toString("utf8") ?? "");
-      return vscode.Uri.from({ scheme: this.sideScheme, path: c.path, query });
-    };
-    const now = existsSync(c.path) ? vscode.Uri.file(c.path) : side(null);
-    await vscode.commands.executeCommand("vscode.diff", side(c.before), now, t(this.lang, "beforeNow", { name: basename(c.path) }), { preview: true });
+    const now = existsSync(c.path) ? vscode.Uri.file(c.path) : this.side(c.path, null);
+    await vscode.commands.executeCommand("vscode.diff", this.side(c.path, c.before), now, t(this.lang, "beforeNow", { name: basename(c.path) }), { preview: true });
+  }
+  // The same for a change still in question: the file, and what it would be.
+  private async preview(tab: Tab, id: number, i: number): Promise<void> {
+    const c = tab.proposal(id, i);
+    if (c) await vscode.commands.executeCommand("vscode.diff", this.side(c.path, c.before), this.side(c.path, c.after), t(this.lang, "nowProposed", { name: basename(c.path) }), { preview: true });
   }
 
   // The one Dashboard button (owner, 2026-12-23: "one dashboard per chat, no
@@ -697,7 +704,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   // The Permissions button: this conversation's own choices.
   private async setPermissions(tab: Tab, m: Extract<FromPanel, { type: "permissions" }>): Promise<void> {
     const p = tab.permissions;
-    if (m.inside === "free" || m.inside === "ask" || m.inside === "read") p.inside = m.inside;
+    if (m.inside === "free" || m.inside === "ask" || m.inside === "read") { p.inside = m.inside; delete p.rest; }
+    if (m.inside === "free" || m.inside === "ask") await this.ctx.globalState.update(ASKS_FIRST, m.inside === "ask");
     if (m.outside === "ask" || m.outside === "refuse") p.outside = m.outside;
     if (m.drop !== undefined) p.grants.splice(m.drop, 1);
     if (m.add) {
@@ -835,6 +843,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       }
       case "undo": return tab.undo();
       case "diff": return this.diff(tab, m.i);
+      case "preview": return this.preview(tab, m.id, m.i);
       case "runPending":
         if (!tab.busy && this.tabs.filter((x) => x.busy).length >= MAX_RUNNING) {
           tab.failed(t(this.lang, "tooManyRunning", { n: MAX_RUNNING }));
@@ -951,6 +960,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   spent(): number | null { return this.credits?.spent ?? null; }
 
   askId(): number { return this.nextAsk++; }
+  asksFirst(): boolean { return this.ctx.globalState.get<boolean>(ASKS_FIRST) === true; }
 
   // JupyterLab's notebook tools (lab/main.ts), and what they ask of a chat.
   notebooks?: Notebooks;
@@ -1186,7 +1196,7 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "recentTitle", "bringJupyter", "questionsCount", "pasteCode", "readOnly", "folderMove", "permShortAsk", "permShortRead", "runPending", "pendingHint",
   "folderTitle", "folderChoose", "folderFixed", "folderNone", "folderNoneHint", "dashboardOpen", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "dashboardTheirHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn", "sendLater", "waitingSend", "waitingDrop", "waitingHurry", "waitingImages",
   "permInside", "permFree", "permAsk", "permRead", "permOutside", "permOthers", "toBottom", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
-  "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
+  "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess", "newFile", "seeInEditor", "moreRows"];
 
 function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, lang: Lang): string {
   const css = webview.asWebviewUri(vscode.Uri.joinPath(media, "chat.css"));

@@ -11,6 +11,7 @@ import { KeptSession, type Keep } from "../core/keptSession.ts";
 import { agentHome, launchFor, locked, type Lock, type AgentSpec } from "../core/agents.ts";
 import { defaults, filesOf, inside, judge, judgeNotebook, openTo, realPlace, type Action, type Grant, type Permissions, type Rules, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
+import { hunksOf, proposed, textNow, type Proposed } from "../core/proposal.ts";
 import { hasOwn, pageOf, renamedBoard } from "../core/dashboards.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +27,8 @@ import type { KeySource } from "./credentials.ts";
 import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
 
 export type Pasted = { mimeType: string; data: string };
-export type Ask = { id: number; title: string; code?: string; why: string; options: { id: string; name: string; kind: string }[] };
+// `changes`: what an edit would do, file by file, read before it is allowed.
+export type Ask = { id: number; title: string; code?: string; changes?: ({ path: string; isNew: boolean; whole: boolean } & ReturnType<typeof hunksOf>)[]; why: string; options: { id: string; name: string; kind: string }[] };
 
 // What a tab takes from the panel that holds it: the student's choices and
 // credentials are the panel's, shared by every tab.
@@ -62,6 +64,8 @@ export interface TabHost {
   // Asked before a running computation is stopped with its agent.
   mayStop(): Promise<boolean>;
   askId(): number;
+  // Whether the person last chose to see each edit before it is made.
+  asksFirst(): boolean;
   // How an assistant outlives this window, where it can (core/keeper.ts).
   keep(): Promise<Keep | undefined>;
   // JupyterLab's notebook tools, where the chat runs in it.
@@ -139,7 +143,7 @@ export class Tab {
   // the call's id (dsh, measured 2026-12-23).
   private readonly calls = new Calls();
   // What the person allows in this conversation, until it is closed.
-  permissions: Permissions = defaults();
+  permissions: Permissions;
   // What its edits changed, to see and to take back.
   changes = new Changes();
   // Which files an allowed call is writing.
@@ -158,12 +162,12 @@ export class Tab {
   // A conversation whose agent was paused: resumed at the next message if the
   // same agent and model are still chosen.
   private paused: { sessionId: string; launchKey: string } | undefined;
-  private readonly asks = new Map<number, { ask: Ask; grant?: Grant; allow?: string; resolve: (o: RequestPermissionOutcome) => void }>();
+  private readonly asks = new Map<number, { ask: Ask; grant?: Grant; allow?: string; edits?: Proposed[]; resolve: (o: RequestPermissionOutcome) => void }>();
   private activityTimer: ReturnType<typeof setInterval> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly host: TabHost;
 
-  constructor(host: TabHost) { this.host = host; this.ownFolder = host.workingFolder(); }
+  constructor(host: TabHost) { this.host = host; this.ownFolder = host.workingFolder(); this.permissions = this.startingRules(); }
 
   // Nothing said in it yet: a new chat may reuse it.
   get empty(): boolean { return !this.transcript.length && !this.conversation && !this.title; }
@@ -200,7 +204,7 @@ export class Tab {
     this.paused = { sessionId: o.header.session, launchKey: `${o.header.agent}|${o.header.model}` };
     this.prime = o.transcript.length > 0;
     this.ownFolder = o.header.cwd || undefined;
-    this.permissions = defaults();
+    this.permissions = this.startingRules();
     this.grantBoard();
     this.changes = new Changes();
     this.tookBack = "";
@@ -327,10 +331,13 @@ export class Tab {
     this.transcript = [];
     this.usage = null;
     this.choice = undefined;
-    this.permissions = defaults();
+    this.permissions = this.startingRules();
     this.changes = new Changes();
     this.tookBack = "";
   }
+
+  // Asked to see each edit first, the person is asked in their next chats too.
+  private startingRules(): Permissions { return { ...defaults(), inside: this.host.asksFirst() ? "ask" : "free" }; }
 
   // Its name, claimed now if it has not spoken yet.
   claimName(): string { return (this.name ||= this.host.store.reserve(basename(this.folder ?? "chat"))); }
@@ -500,6 +507,7 @@ export class Tab {
     this.beats?.unref?.();
     this.pending = "";
     this.changes.begin();
+    delete this.permissions.rest;
     this.busy = true;
     this.stopAsked = false;
     this.activity = { since: began, last: Date.now(), tool: "", spentAtStart: this.host.spent() };
@@ -524,6 +532,7 @@ export class Tab {
     clearInterval(this.beats);
     const s = n ? this.host.together(this) : undefined;
     if (s && n) this.giveTurn(s, n, began);
+    if (this.permissions.rest) { delete this.permissions.rest; this.tellRules(); }
     if (this.session instanceof KeptSession) this.session.done();
     this.busy = false;
     this.activity = null;
@@ -650,7 +659,7 @@ export class Tab {
     if (!a) return false;
     this.asks.delete(id);
     if (optionId === ALWAYS && a.grant && a.allow) {
-      this.permissions.grants.push(a.grant);
+      if (a.grant.kind === "answer") this.permissions.rest = true; else this.permissions.grants.push(a.grant);
       this.tellRules();
       optionId = a.allow;
     }
@@ -923,8 +932,17 @@ export class Tab {
     if (this.session !== session) return { outcome: "cancelled" };
     const verdict = this.judge(action);
     if (verdict.decision === "ask") {
-      const outcome = await this.askPerson(req, action, verdict);
-      const kind = outcome.outcome === "selected" ? req.options.find((o) => o.optionId === outcome.optionId)?.kind : "";
+      let outcome: RequestPermissionOutcome, edits: Proposed[], kind: string | undefined, again = false;
+      // What they accept is what they read: asked again when the file changed
+      // in the meantime.
+      do {
+        edits = this.proposed(req, action);
+        outcome = await this.askPerson(req, action, verdict, edits, again);
+        const picked = outcome.outcome === "selected" ? outcome.optionId : "";
+        kind = req.options.find((o) => o.optionId === picked)?.kind;
+        again = Boolean(kind?.startsWith("allow")) && edits.some((e) => e.whole && textNow(e.path) !== e.before);
+      } while (again && this.session === session);
+      if (this.session !== session) return { outcome: "cancelled" };
       if (kind?.startsWith("allow")) this.allowed(req.toolCall.toolCallId, action);
       return outcome;
     }
@@ -942,27 +960,41 @@ export class Tab {
     if (verdict.decision === "allow") return { ok: true };
     if (verdict.decision === "reject") { this.refused(verdict); return { ok: false, why: "refused by the person's rules for this chat: never work around it" }; }
     const said = t(this.host.lang, act.do === "edit" && !act.cell ? "cell_add" : `cell_${act.do}`, { n: String(act.cell), name });
-    const id = this.host.askId(), options = [{ id: "allow_once", kind: "allow_once", name: t(this.host.lang, "allowOnce") }, { id: ALWAYS, kind: "allow_always", name: t(this.host.lang, `always_${verdict.grant!.kind}`, { name: basename(verdict.grant!.of) }) }, { id: "reject_once", kind: "reject_once", name: t(this.host.lang, "rejectOnce") }];
+    const edits: Proposed[] = act.do === "edit" && act.before !== undefined ? [{ path: `${name} · ${act.cell}`, before: act.before, after: act.source, whole: true }] : [];
+    const id = this.host.askId(), options = [{ id: "allow_once", kind: "allow_once", name: t(this.host.lang, edits.length ? "applyEdit" : "allowOnce") }, { id: ALWAYS, kind: "allow_always", name: t(this.host.lang, `always_${verdict.grant!.kind}`, { name: basename(verdict.grant!.of) }) }, { id: "reject_once", kind: "reject_once", name: t(this.host.lang, edits.length ? "refuseEdit" : "rejectOnce") }];
     void dropped.then(() => { if (this.answer(id, null)) this.host.changed(this); });
     const outcome = await new Promise<RequestPermissionOutcome>((resolve) => {
-      this.asks.set(id, { ask: { id, title: said, code: act.source, why: t(this.host.lang, `why_${verdict.why}` as MessageKey), options }, grant: verdict.grant, allow: "allow_once", resolve });
+      this.asks.set(id, { ask: { id, title: said, ...(edits.length ? { changes: edits.map((e) => ({ path: e.path, isNew: false, whole: true, ...hunksOf(e.before, e.after) })) } : { code: act.source }), why: edits.length && verdict.why === "byChoice" ? "" : t(this.host.lang, `why_${verdict.why}` as MessageKey), options }, grant: verdict.grant, allow: "allow_once", edits, resolve });
       this.host.changed(this);
     });
     return outcome.outcome === "selected" && outcome.optionId === "allow_once" ? { ok: true } : { ok: false, why: "refused by the person" };
   }
 
-  private askPerson(req: RequestPermissionRequest, action: Action, verdict: Verdict): Promise<RequestPermissionOutcome> {
-    const id = this.host.askId();
+  // What the edit asked about would change, as far as it can be told.
+  private proposed(req: RequestPermissionRequest, action: Action): Proposed[] {
+    const place = (path: string) => filesOf({ kind: "edit", rawInput: { file_path: path } }, this.folder ?? homedir(), homedir())[0];
+    const entry = this.transcript.find((e) => e.kind === "tool" && e.id === req.toolCall.toolCallId);
+    const sent = (req.toolCall.content ?? []).flatMap((c) => c.type === "diff" ? [{ path: c.path, oldText: c.oldText ?? null, newText: c.newText }] : []);
+    return proposed(action.rawInput, filesOf(action, this.folder ?? homedir(), homedir()), sent.length ? sent : entry?.kind === "tool" ? entry.diffs : [], place);
+  }
+
+  // One change of a question, for the editor's own diff.
+  proposal(id: number, i: number): Proposed | undefined { return this.asks.get(id)?.edits?.[i]; }
+
+  private askPerson(req: RequestPermissionRequest, action: Action, verdict: Verdict, edits: Proposed[], again: boolean): Promise<RequestPermissionOutcome> {
+    const id = this.host.askId(), name = (o: { name: string; kind: string }) => !edits.length ? o.name : o.kind === "allow_once" ? t(this.host.lang, "applyEdit") : o.kind === "reject_once" ? t(this.host.lang, "refuseEdit") : o.name;
     const ask: Ask = { id, title: [action.title, verdict.target].filter(Boolean).join(" · ") || t(this.host.lang, "agentWantsToAct"),
-      why: t(this.host.lang, `why_${verdict.why}` as MessageKey),
-      options: req.options.map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })) };
+      ...(edits.length ? { changes: edits.map((e) => ({ path: e.path, isNew: e.whole && e.before === null, whole: e.whole, ...hunksOf(e.before, e.after) })) } : {}),
+      // Their own choice, with the change in sight, needs no reason.
+      why: again ? t(this.host.lang, "changedSince") : edits.length && verdict.why === "byChoice" ? "" : t(this.host.lang, `why_${verdict.why}` as MessageKey),
+      options: req.options.map((o) => ({ id: o.optionId, name: name(o), kind: o.kind })) };
     // An agent that offers its own "always" keeps it.
     const allow = req.options.find((o) => o.kind === "allow_once")?.optionId;
     const grant = req.options.some((o) => o.kind === "allow_always") ? undefined : verdict.grant;
     if (allow && grant) ask.options.splice(1, 0, { id: ALWAYS, kind: "allow_always",
       name: t(this.host.lang, `always_${grant.kind}` as MessageKey, { name: grant.kind === "folder" ? basename(grant.of) : "" }) });
     return new Promise((resolve) => {
-      this.asks.set(id, { ask, grant, allow, resolve });
+      this.asks.set(id, { ask, grant, allow, edits, resolve });
       this.host.changed(this);
     });
   }

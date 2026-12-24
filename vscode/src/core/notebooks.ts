@@ -3,7 +3,7 @@
 // chat comes with a secret of its own, so a question goes back to that chat.
 import { createHash, createHmac } from "node:crypto";
 
-export type CellAct = { do: "edit" | "delete" | "run"; path: string; cell: number; source: string };
+export type CellAct = { do: "edit" | "delete" | "run"; path: string; cell: number; source: string; before?: string };
 export type CellAnswer = { ok: boolean; why?: string };
 
 export class Notebooks {

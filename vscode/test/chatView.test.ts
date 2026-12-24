@@ -3,6 +3,7 @@
 // agent is the real fake ACP agent from fixtures/, so the round trip is real.
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { judge } from "../src/core/workingFolder.ts";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -254,6 +255,11 @@ test("notebook cells: the assistant gets the tools, each run is asked with its t
   assert.equal((await choose("gateka-always")).ok, true);
   assert.equal((await run({ source: "2 + 2" })).ok, true, "not asked again");
   assert.deepEqual([(await run({ do: "edit" })).ok, (await run({ do: "edit", path: join(tab.folder, ".git/a.ipynb") })).ok], [true, false]);
+  await p.send({ type: "permissions", inside: "ask" });
+  const cell = await choose("reject_once", { do: "edit", before: "1 + 1", source: "1 + 2" });
+  assert.deepEqual([cell.ok, cell.ask.why, cell.ask.changes[0].path, cell.ask.changes[0].hunks[0].rows.map((r: any) => r.sign + r.text), cell.ask.options.map((o: any) => o.name)],
+    [false, "", "a.ipynb · 2", ["-1 + 1", "+1 + 2"], ["Apply", "Apply all in this answer", "Refuse"]]);
+  await p.send({ type: "permissions", inside: "free" });
   await p.send({ type: "cancel" });
   assert.deepEqual([stopped, (await run()).ok], [[tab.toolsId], false], "Stop reaches what runs, and nothing starts after it");
   await turn;
@@ -984,6 +990,57 @@ test("a folder always allowed is listed in the chat's permissions, taken back th
   assert.equal(p.last().permissions.grants[0].of, out);
   await p.send({ type: "newChat" });
   assert.deepEqual(p.last().permissions, { inside: "free", outside: "ask", grants: [] });
+});
+
+test("asked to see each edit first: its lines are in the question, nothing is written before the answer, and a new chat asks too", async () => {
+  const p = panel(), dir = mkdtempSync(join(realpathSync(folder!), "ask-")), file = join(dir, "a.py");
+  const asked = async (text: string) => { const turn = p.send({ type: "send", text }); await eventually(() => p.last()?.asks.length); return { turn, ask: p.last().asks[0] }; };
+  const answer = (ask: any, i: number) => p.send({ type: "permission", id: ask.id, optionId: ask.options[i].id });
+  writeFileSync(file, "one\ntwo\n");
+  await p.send({ type: "permissions", inside: "ask" });
+  const no = await asked(`edit ${file}=three`);
+  assert.deepEqual(no.ask.changes.map((c: any) => [c.path, c.isNew, c.added, c.removed, c.hunks[0].rows.map((r: any) => r.sign + r.text)]), [[file, false, 1, 2, ["-one", "-two", "+three"]]]);
+  assert.deepEqual(no.ask.options.map((o: any) => o.name), ["Apply", "Apply all in this answer", "Refuse"]);
+  diffs.length = 0;
+  await p.send({ type: "preview", id: no.ask.id, i: 0 });
+  assert.deepEqual([diffs.length, diffs[0][2]], [1, "a.py: now ↔ proposed"]);
+  await answer(no.ask, 2); await no.turn;
+  assert.equal(readFileSync(file, "utf8"), "one\ntwo\n", "refused: not a byte changed");
+  // Changed while it was read: asked again, on the file as it is.
+  const late = await asked(`edit ${file}=three`);
+  writeFileSync(file, "mine\n");
+  await answer(late.ask, 0);
+  await eventually(() => p.last().asks[0] && p.last().asks[0].id !== late.ask.id);
+  const again = p.last().asks[0];
+  assert.match(again.why, /changed while you were reading/);
+  assert.equal(readFileSync(file, "utf8"), "mine\n");
+  await answer(again, 0); await late.turn;
+  assert.equal(readFileSync(file, "utf8"), "three");
+  // The rest of an answer, and no longer.
+  const all = await asked(`edit ${file}=four`);
+  await answer(all.ask, 1); await all.turn;
+  assert.equal(readFileSync(file, "utf8"), "four");
+  assert.deepEqual(p.last().permissions, { inside: "ask", outside: "ask", grants: [] }, "over with the answer");
+  const next = await asked(`edit ${file}=five`);
+  await answer(next.ask, 2); await next.turn;
+  // Another chat, and one opened after a reload, ask as well.
+  await p.send({ type: "newChat" });
+  assert.equal(p.last().permissions.inside, "ask");
+  await p.send({ type: "permissions", inside: "read" });
+  await p.send({ type: "send", text: "hello" });
+  await p.send({ type: "newChat" });
+  assert.equal(p.last().permissions.inside, "ask", "read only is for one chat");
+  await p.send({ type: "permissions", inside: "free" });
+  await p.send({ type: "send", text: "hello" });
+  await p.send({ type: "newChat" });
+  assert.equal(p.last().permissions.inside, "free");
+  p.view.dispose();
+});
+
+test("accepting the rest of an answer covers its edits in the folder, never its commands", () => {
+  const rules = { folder: folder!, home: "/home/x", permissions: { inside: "ask" as const, outside: "ask" as const, grants: [], rest: true }, trusted: true };
+  assert.deepEqual([{ rawInput: { file_path: `${folder}/a.py` }, title: "edit" }, { rawInput: { file_path: "/elsewhere/a.py" }, title: "edit" }, { rawInput: { file_path: `${folder}/.git/config` }, title: "edit" },
+    { rawInput: { command: "make", sandbox_permissions: "workspace-write" }, title: "bash" }].map((a) => judge(rules, a).decision), ["allow", "ask", "reject", "ask"]);
 });
 
 test("a protected file is refused to an agent that writes without asking", async () => {
