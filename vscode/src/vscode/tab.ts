@@ -6,12 +6,13 @@ import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, 
 import { AgentSession, type Host } from "../core/acpSession.ts";
 import { Calls } from "../core/calls.ts";
 import type { Going } from "../core/keeper.ts";
+import type { CellAct, CellAnswer, Notebooks } from "../core/notebooks.ts";
 import { KeptSession, type Keep } from "../core/keptSession.ts";
 import { agentHome, launchFor, locked, type Lock, type AgentSpec } from "../core/agents.ts";
-import { defaults, filesOf, inside, judge, openTo, realPlace, type Action, type Grant, type Permissions, type Rules, tooWide, type Verdict } from "../core/workingFolder.ts";
+import { defaults, filesOf, inside, judge, judgeNotebook, openTo, realPlace, type Action, type Grant, type Permissions, type Rules, tooWide, type Verdict } from "../core/workingFolder.ts";
 import { Changes } from "../core/changes.ts";
 import { hasOwn, pageOf, renamedBoard } from "../core/dashboards.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -25,7 +26,7 @@ import type { KeySource } from "./credentials.ts";
 import { putFile, readTextFile, unsaved, writeTextFile } from "./editorHost.ts";
 
 export type Pasted = { mimeType: string; data: string };
-export type Ask = { id: number; title: string; why: string; options: { id: string; name: string; kind: string }[] };
+export type Ask = { id: number; title: string; code?: string; why: string; options: { id: string; name: string; kind: string }[] };
 
 // What a tab takes from the panel that holds it: the student's choices and
 // credentials are the panel's, shared by every tab.
@@ -63,6 +64,8 @@ export interface TabHost {
   askId(): number;
   // How an assistant outlives this window, where it can (core/keeper.ts).
   keep(): Promise<Keep | undefined>;
+  // JupyterLab's notebook tools, where the chat runs in it.
+  readonly notebooks?: Notebooks;
   // Something the panel shows changed in this tab.
   changed(tab: Tab): void;
   boardMoved(from: string, to: string): void;
@@ -356,6 +359,7 @@ export class Tab {
   async stop(): Promise<void> {
     if (!this.busy) return;
     this.stopAsked = true;
+    this.host.notebooks?.stop(this.toolsId);
     await this.session?.cancel();
   }
 
@@ -542,8 +546,11 @@ export class Tab {
     if (this.conversation !== c || this.session || this.busy) { if (found instanceof KeptSession) found.leave(); return; }
     if (!(found instanceof KeptSession)) return this.away(found?.going ?? false);
     this.away(false);
-    const [launchKey, trusted, mark] = JSON.parse(found.label) as [string, boolean, string], g = found.going;
+    const [launchKey, trusted, mark, tools = ""] = JSON.parse(found.label) as [string, boolean, string, string?], g = found.going;
     [this.session, this.launchKey, this.trusted, this.keyMark] = [found, launchKey, trusted, mark];
+    this.toolsMark = tools;
+    const [server, id] = tools.split(":");
+    if (id && server === this.host.notebooks?.mark) this.toolsId = id;
     this.told = found;
     this.paused = undefined;
     this.prime = false;
@@ -692,7 +699,8 @@ export class Tab {
     if (this.told === session || session.resumed || !this.name) return "";
     this.told = session;
     const lock = this.lock, dir = lock ? `${lock.own}/session` : this.host.store.sessionDir(this.name);
-    return (lock ? `[shared conversation] This is a colleague's conversation: only its folder ${lock.folder} and its dashboard's folder ${lock.page} can be opened. Other files, the licensed data and the web are closed on purpose, for commands too: say so when something needs them, never look for a way around. Temporary files go in ${lock.own}/tmp ($TMPDIR), /tmp is closed. ` : "") + `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
+    const cells = !lock && this.host.notebooks ? `Notebooks (.ipynb) are open in the person's JupyterLab: read, change and run their cells ONLY with the jupyter tools (list_cells, read_cell, write_cell, add_cell, delete_cell, run_cell, and wait for one that lasts), with the notebook's full path, never as files and never with nbconvert or another kernel. Run a cell to check what you wrote in it. ` : "";
+    return cells + (lock ? `[shared conversation] This is a colleague's conversation: only its folder ${lock.folder} and its dashboard's folder ${lock.page} can be opened. Other files, the licensed data and the web are closed on purpose, for commands too: say so when something needs them, never look for a way around. Temporary files go in ${lock.own}/tmp ($TMPDIR), /tmp is closed. ` : "") + `[working folder: ${this.folder}] Your file edits and sandboxed commands (workspace-write) inside it run at once; anything that writes outside it is put to the person. `
       + `The sandbox starts read-only: when a call will write inside the working folder, give it sandbox_permissions "workspace-write" and a justification the FIRST time, without trying it plain before. `
       + `The person can tighten this at any time: a refusal is their choice, never work around it. `
       + `Never change AGENTS.md, CLAUDE.md, .git or a data folder, by command either, unless the person asks for exactly that. `
@@ -748,23 +756,30 @@ export class Tab {
 
   // The key its agent was started with, by another window perhaps.
   private keyMark = "";
+  // What this conversation is called by JupyterLab's notebook tools, and the
+  // ones its agent was started with ("" for none).
+  toolsId: string = randomUUID();
+  private toolsMark = "";
 
   private async ensureSession(): Promise<AgentSession | KeptSession> {
     const { key, renewed: changed } = await this.host.creds.currentKey();
     const renewed = changed || (this.session instanceof KeptSession && this.keyMark !== markOf(key.apiKey));
+    // JupyterLab started again: its notebook tools are at another address.
+    const tools = !this.lock && this.host.notebooks ? `${this.host.notebooks.mark}:${this.toolsId}` : "";
+    const moved = Boolean(tools && this.session && !this.session.working && tools !== this.toolsMark);
     const model = this.model(key);
     const spec = this.agentSpec(key);
     const lock = this.lock;
     const launchKey = `${spec.id}|${model}${lock ? `|only ${lock.folder}` : ""}`;
     this.choice = { agent: spec.id, model };
-    if (this.session && !renewed && launchKey === this.launchKey) return this.session;
+    if (this.session && !renewed && !moved && launchKey === this.launchKey) return this.session;
     if (this.session?.working && !(await this.host.mayStop())) {
       // Kept: the agent, its model and its key stay as they were.
       const [agent, was] = this.launchKey.split("|");
       this.choice = { agent, model: was };
       return this.session;
     }
-    this.letGo(renewed);
+    this.letGo(renewed, moved && launchKey === this.launchKey);
     this.trusted = spec === key.agent;
     const folder = this.folder;
     if (!folder) throw new Said("openFolder");
@@ -806,8 +821,10 @@ export class Tab {
     this.host.changed(this);
     try {
       const keep = await this.host.keep(), version = this.host.ctx.extension.packageJSON.version, editor = this.editor(lock);
-      const label = JSON.stringify([launchKey, this.trusted, markOf(key.apiKey)]);
-      this.session = (keep && await KeptSession.start(keep, launch, folder, editor, version, resume, label)) ?? await AgentSession.start(launch, folder, editor, version, resume);
+      const label = JSON.stringify([launchKey, this.trusted, markOf(key.apiKey), tools]);
+      const served = tools ? this.host.notebooks!.toolsFor(this.toolsId) : [];
+      this.session = (keep && await KeptSession.start(keep, launch, folder, editor, version, resume, label, served)) ?? await AgentSession.start(launch, folder, editor, version, resume, served);
+      this.toolsMark = tools;
       this.keyMark = markOf(key.apiKey);
       this.launchKey = launchKey;
       this.record(key, model, folder);
@@ -818,8 +835,10 @@ export class Tab {
   }
 
   // The session in place is let go before another starts.
-  private letGo(renewed: boolean): void {
-    if (this.session && renewed) {
+  private letGo(renewed: boolean, moved: boolean): void {
+    if (this.session && moved && !renewed && this.session.canResume) {
+      this.paused = { sessionId: this.session.sessionId, launchKey: this.launchKey };
+    } else if (this.session && renewed) {
       // A renewed key restarts the agent (it reads its key once): it resumes
       // the conversation when it can, as after a pause.
       this.transcript = addNotice(this.transcript, t(this.host.lang, "keyRenewed"));
@@ -913,6 +932,23 @@ export class Tab {
     if (verdict.decision === "reject") this.refused(verdict);
     const option = req.options.find((o) => o.kind === (verdict.decision === "allow" ? "allow_once" : "reject_once"));
     return option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" };
+  }
+
+  // A cell its assistant wants to change or run in JupyterLab: the chat's
+  // rules answer, or the person, who is shown the text that will run.
+  async cell(act: CellAct, dropped: Promise<unknown>): Promise<CellAnswer> {
+    if (!this.busy || this.stopAsked) return { ok: false, why: "no answer is under way in this chat" };
+    const verdict = judgeNotebook(this.rules, act.do, act.path), name = basename(act.path);
+    if (verdict.decision === "allow") return { ok: true };
+    if (verdict.decision === "reject") { this.refused(verdict); return { ok: false, why: "refused by the person's rules for this chat: never work around it" }; }
+    const said = t(this.host.lang, act.do === "edit" && !act.cell ? "cell_add" : `cell_${act.do}`, { n: String(act.cell), name });
+    const id = this.host.askId(), options = [{ id: "allow_once", kind: "allow_once", name: t(this.host.lang, "allowOnce") }, { id: ALWAYS, kind: "allow_always", name: t(this.host.lang, `always_${verdict.grant!.kind}`, { name: basename(verdict.grant!.of) }) }, { id: "reject_once", kind: "reject_once", name: t(this.host.lang, "rejectOnce") }];
+    void dropped.then(() => { if (this.answer(id, null)) this.host.changed(this); });
+    const outcome = await new Promise<RequestPermissionOutcome>((resolve) => {
+      this.asks.set(id, { ask: { id, title: said, code: act.source, why: t(this.host.lang, `why_${verdict.why}` as MessageKey), options }, grant: verdict.grant, allow: "allow_once", resolve });
+      this.host.changed(this);
+    });
+    return outcome.outcome === "selected" && outcome.optionId === "allow_once" ? { ok: true } : { ok: false, why: "refused by the person" };
   }
 
   private askPerson(req: RequestPermissionRequest, action: Action, verdict: Verdict): Promise<RequestPermissionOutcome> {

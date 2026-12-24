@@ -65,6 +65,7 @@ mock.module("../src/vscode/renderEditor.ts", { namedExports: { versionKept: () =
   showLink: async (url: string) => { links.push(url); } } });
 
 const { ChatView } = await import("../src/vscode/chatView.ts");
+const { Notebooks } = await import("../src/core/notebooks.ts");
 const { hubOf, openIn, putIn, sharesIn } = await import("../src/core/sharing.ts");
 
 process.env.BH_TEST_SECRET = "of the editor";
@@ -230,6 +231,39 @@ test("the file open in the editor goes along as context", async () => {
     await p.send({ type: "send", text: "context" });
     assert.deepEqual(texts(p.last()).slice(-1), ["context=none"]);
   } finally { editor = undefined; p.view.newChat(); }
+});
+
+test("notebook cells: the assistant gets the tools, each run is asked with its text, and Always is for that notebook", async () => {
+  const p = panel(true, "en", "IPSA", { store: mkdtempSync(join(tmpdir(), "bh-nb-")) }), stopped: string[] = [];
+  const first = p.view.notebooks = new Notebooks("http://127.0.0.1:1/mcp", "ab".repeat(32), (id: string) => stopped.push(id));
+  const tab = (p.view as any).active, never = new Promise(() => {});
+  await p.send({ type: "send", text: "remember oil" });
+  await p.send({ type: "send", text: "tools" });
+  assert.equal(p.last().transcript.at(-1).text, `tools=jupyter ${first.toolsFor(tab.toolsId)[0].headers[0].value}`);
+  const nb = join(tab.folder, "a.ipynb"), run = (act: object = {}, dropped = never) => p.view.cell(tab.toolsId, { do: "run", path: nb, cell: 2, source: "1 + 1", ...act } as any, dropped);
+  assert.deepEqual([(await run()).ok, (await p.view.cell("another", {} as any, never)).ok], [false, false], "no answer under way, no such chat");
+  const turn = p.send({ type: "send", text: "count 30" });
+  while (!tab.busy) await new Promise((r) => setTimeout(r, 5));
+  // One at a time: refused, dropped, allowed once, then always.
+  const choose = async (optionId: string, act = {}) => { const got = run(act); await new Promise((r) => setTimeout(r, 30)); const ask = p.last().asks[0]; await p.send({ type: "permission", id: ask.id, optionId }); return { ask, ok: (await got).ok }; };
+  const no = await choose("reject_once");
+  assert.deepEqual([no.ok, no.ask.title, no.ask.code, no.ask.options.map((o: any) => o.name)], [false, "Run cell 2 of a.ipynb", "1 + 1", ["Allow once", "Always run cells of a.ipynb in this chat", "Reject"]]);
+  let drop = () => {}; const left = run({}, new Promise<void>((r) => { drop = r; })); drop();
+  assert.equal((await left).ok, false);
+  assert.equal((await choose("allow_once")).ok, true);
+  assert.equal((await choose("gateka-always")).ok, true);
+  assert.equal((await run({ source: "2 + 2" })).ok, true, "not asked again");
+  assert.deepEqual([(await run({ do: "edit" })).ok, (await run({ do: "edit", path: join(tab.folder, ".git/a.ipynb") })).ok], [true, false]);
+  await p.send({ type: "cancel" });
+  assert.deepEqual([stopped, (await run()).ok], [[tab.toolsId], false], "Stop reaches what runs, and nothing starts after it");
+  await turn;
+  // JupyterLab started again: another address, the assistant is given it.
+  const second = p.view.notebooks = new Notebooks("http://127.0.0.1:2/mcp", "cd".repeat(32), () => {});
+  await p.send({ type: "send", text: "tools" });
+  assert.match(p.last().transcript.at(-1).text, new RegExp(second.toolsFor(tab.toolsId)[0].headers[0].value.slice(-20)));
+  await p.send({ type: "send", text: "recall" });
+  assert.match(p.last().transcript.at(-1).text, /I remember oil/, "with its memory");
+  p.view.newChat();
 });
 
 test("Stop pressed while the agent starts is kept, not lost", async () => {
@@ -1228,6 +1262,8 @@ test("two people write in one chat: one at a time, each named, each agent told w
 
     // Ann's folder is not open to carla: her agent has the dashboard's and
     // nothing else, and no message of the panel changes that.
+    c.view.notebooks = new Notebooks("http://127.0.0.1:1/mcp", "ab".repeat(32), () => {});
+    assert.equal((await (c.view as any).active.cell({ do: "run", path: join((c.view as any).active.folder, "a.ipynb"), cell: 1, source: "1" }, new Promise(() => {}))).ok, false, "no cell from a colleague's chat");
     const ct = (c.view as any).active, lock = ct.lock, asked = JSON.parse(readFileSync(LOCKED, "utf8").trim().split("\n").at(-1)!);
     assert.equal(lock.folder, lock.page);
     assert.deepEqual(asked.asked, ["--rw", lock.page, "--rw", lock.own, "--ro", EXT]);

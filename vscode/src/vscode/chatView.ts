@@ -3,6 +3,7 @@
 import * as vscode from "vscode";
 import { parseAgents, type AgentSpec } from "../core/agents.ts";
 import { chooseAgent, chooseModel } from "../core/choices.ts";
+import type { CellAct, CellAnswer, Notebooks } from "../core/notebooks.ts";
 import { MESSAGES, sayError, t, type Lang, type MessageKey } from "../core/i18n.ts";
 import type { Key } from "../core/keys.ts";
 import type { School } from "../core/school.ts";
@@ -950,6 +951,12 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   spent(): number | null { return this.credits?.spent ?? null; }
 
   askId(): number { return this.nextAsk++; }
+
+  // JupyterLab's notebook tools (lab/main.ts), and what they ask of a chat.
+  notebooks?: Notebooks;
+  async cell(chat: string, act: CellAct, dropped: Promise<unknown>): Promise<CellAnswer> {
+    return this.tabs.find((t) => t.toolsId === chat)?.cell(act, dropped) ?? { ok: false, why: "this chat is not open in JupyterLab" };
+  }
 
   // On Linux only: a hub's window comes and goes, its server stays. The secret
   // is the editor's: no command of the assistant's can read it.

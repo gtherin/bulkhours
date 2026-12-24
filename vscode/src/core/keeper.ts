@@ -14,7 +14,7 @@ import { createServer, type Socket } from "node:net";
 import { hostname } from "node:os";
 import { timingSafeEqual } from "node:crypto";
 import type { RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
-import { AgentSession } from "./acpSession.ts";
+import { AgentSession, type ToolServer } from "./acpSession.ts";
 import type { Launch } from "./agents.ts";
 import { Calls } from "./calls.ts";
 import { sliceLines } from "./choices.ts";
@@ -24,7 +24,7 @@ import { finish, givePage, LIVE_MS, soFar, togetherIn } from "./together.ts";
 import { judge, openTo, type Rules } from "./workingFolder.ts";
 import { keptFile, lines } from "./keptSession.ts";
 
-export type Start = { sock: string; dir: string; token: string; label: string; launch: Launch; cwd: string; version: string; resume?: string };
+export type Start = { sock: string; dir: string; token: string; label: string; launch: Launch; cwd: string; version: string; resume?: string; tools?: ToolServer[] };
 // The question under way. `share`: its turn in a chat several write in.
 export type Going = { record: string; asked: Line; began: number;
   share?: { n: number; shared: string; page: string; home: string; copies: string; etc: string; me: Me } };
@@ -94,7 +94,7 @@ export class Keeper {
         askPermission: (req) => this.ask({ kind: "permit", req }) as Promise<RequestPermissionOutcome>,
         onUpdate: (u) => this.heard(u),
         log: (line) => this.tell({ op: "log", line }),
-      }, this.s.version, this.s.resume);
+      }, this.s.version, this.s.resume, this.s.tools);
     } catch (e) {
       this.tell({ op: "failed", message: (e as Error).message });
       this.close();

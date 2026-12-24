@@ -9,6 +9,7 @@ import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from
 import { createInterface } from "node:readline";
 import type * as VS from "vscode";
 import { MESSAGES, pickLang, setBrand, t } from "../core/i18n.ts";
+import { Notebooks, type CellAct } from "../core/notebooks.ts";
 import { parseSchool } from "../core/school.ts";
 import { stateRoot } from "../core/conversationStore.ts";
 import { ChatView } from "../vscode/chatView.ts";
@@ -17,7 +18,8 @@ import { PlatformKeys } from "../vscode/platformKeys.ts";
 import { commands, env, fromPage, host, memento, pageClosed, Uri } from "./vscode.ts";
 
 declare const __SCHOOL__: unknown;
-type In = { from: string; msg?: any } | { opened: string } | { closed: string } | { get: number; path: string };
+type In = { from: string; msg?: any } | { opened: string } | { closed: string } | { get: number; path: string }
+  | { notebooks: string; secret: string } | { permit: number; chat: string; what: CellAct } | { dropped: number };
 
 const out = (m: object): void => { process.stdout.write(`${JSON.stringify(m)}\n`); };
 const extension = resolve(dirname(process.argv[1]), "..");
@@ -105,7 +107,18 @@ function answer(id: number, path: string): void {
   try { reply(200, type, readFileSync(join(extension, name))); } catch { reply(404, "text/plain", "not found"); }
 }
 
+// What the notebook tools ask of a chat, until they no longer do.
+const permits = new Map<number, () => void>();
+async function permit(n: number, chatId: string, act: CellAct): Promise<void> {
+  const dropped = new Promise<void>((drop) => permits.set(n, drop));
+  const answer = await chat.cell(chatId, act, dropped).catch((e) => ({ ok: false, why: (e as Error).message }));
+  if (permits.delete(n)) out({ permitted: n, ...answer });
+}
+
 function heard(m: In): unknown {
+  if ("notebooks" in m) return chat.notebooks = new Notebooks(m.notebooks, m.secret, (stopped) => out({ stopped }));
+  if ("permit" in m) return permit(m.permit, m.chat, m.what);
+  if ("dropped" in m) { const drop = permits.get(m.dropped); permits.delete(m.dropped); return drop?.(); }
   if ("get" in m) return answer(m.get, m.path);
   if ("opened" in m) return pages.add(front = m.opened);
   if ("closed" in m) { pages.delete(m.closed); drop(m.closed); if (front === m.closed) front = [...pages].at(-1) ?? ""; return; }

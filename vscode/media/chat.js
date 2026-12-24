@@ -40,7 +40,7 @@
     const out = e.denied ? ` · ${esc(W.needsAccess)}` : e.output ? toolOutput(e.output, W.output) : "";
     // Said once: by the title or by its diff when they name it.
     const about = e.target && !e.title.includes(e.target) && !e.diffs.some((d) => d.path === e.target) ? ` <code class="about" title="${esc(e.target)}">${esc(short(e.target).split("\n")[0])}</code>` : "";
-    return `<div class="tool ${e.denied ? "denied" : e.status}"><span class="st">${e.denied ? "…" : STATUS[e.status] || ""}</span> ${esc(e.title)}${about}${diffs}${out}</div>`;
+    return `<div class="tool ${e.denied ? "denied" : e.status}"><span class="st">${e.denied ? "…" : STATUS[e.status] || ""}</span> ${esc(e.title.replace(/^mcp__[a-z0-9]+__(\w+)$/i, (_, name) => name.replace(/_/g, " ")))}${about}${diffs}${out}</div>`;
   }
 
   function diffLines(oldText, newText) {
@@ -466,7 +466,7 @@
     for (const p of asks) {
       const box = document.createElement("div");
       box.className = "ask";
-      box.innerHTML = `<p>${esc(p.title)}</p>${p.why ? `<p class="why">${esc(p.why)}</p>` : ""}` + p.options.map((o) =>
+      box.innerHTML = `<p>${esc(p.title)}</p>${p.code ? `<pre>${esc(p.code)}</pre>` : ""}${p.why ? `<p class="why">${esc(p.why)}</p>` : ""}` + p.options.map((o) =>
         `<button data-id="${esc(o.id)}" class="${o.kind.startsWith("allow") ? "allow" : "reject"}">${esc(o.name)}</button>`).join("");
       box.querySelectorAll("button").forEach((b) => b.onclick = () => {
         vscode.postMessage({ type: "permission", id: p.id, optionId: b.dataset.id });
