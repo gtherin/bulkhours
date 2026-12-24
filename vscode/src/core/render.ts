@@ -41,7 +41,9 @@ export function pageHtml(html: string, baseHref: string, source: string, bar = "
 }
 
 // The page's bar (media/page.js), put before the page's own scripts.
-export type PageState = { people: { name: string; label: string; writes: boolean; avatar: string }[]; add: string; hint: string; fixed: boolean };
+export type PageState = { people: { name: string; label: string; writes: boolean; avatar: string }[]; add: string; hint: string; fixed: boolean; versions?: PageVersions };
+// Which of its versions is shown (src/core/versions.ts); `use` only where the person may go back to it.
+export type PageVersions = { text: string; about: string; older: string; newer: string; use: string; first: boolean; last: boolean };
 export function barHtml(js: { people: string; page: string; css: string }, accent: string, state: PageState, reload: string): string {
   const data = (x: unknown) => JSON.stringify(x).replace(/</g, "\\u003c");
   return `<script>{const PEOPLE_CSS=${data(js.css)},PEOPLE_ACCENT=${data(accent)},PEOPLE_STATE=${data(state)},PEOPLE_RELOAD=${data(reload)};${js.people}\n${js.page}}</script>`;

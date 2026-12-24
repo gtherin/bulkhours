@@ -61,7 +61,7 @@ mock.module("vscode", {
 const pages: string[] = [];
 let sharing: any;          // what a page asks: who it is shared with, and to change it
 const links: string[] = [];
-mock.module("../src/vscode/renderEditor.ts", { namedExports: { movePage: (from: string, to: string) => { if (pages.at(-1) === from) pages.push(to); }, showPage: (file: string, _lang: string, s: any) => { pages.push(file); sharing = s; }, tellPages: () => {},
+mock.module("../src/vscode/renderEditor.ts", { namedExports: { versionKept: () => {}, movePage: (from: string, to: string) => { if (pages.at(-1) === from) pages.push(to); }, showPage: (file: string, _lang: string, s: any) => { pages.push(file); sharing = s; }, tellPages: () => {},
   showLink: async (url: string) => { links.push(url); } } });
 
 const { ChatView } = await import("../src/vscode/chatView.ts");
@@ -1493,4 +1493,32 @@ test("closing the tab stops its assistant, as before", async () => {
   assert.equal(keptIn(w.state).length, 1);
   await (a.view as any).closeTab((a.view as any).active);
   await happens("its process gone", () => !keptIn(w.state).length);
+});
+
+test("each answer that changes the dashboard leaves a version, and an earlier one can be taken back", async () => {
+  const state = mkdtempSync(join(tmpdir(), "bh-gstate-")), folder = mkdtempSync(join(tmpdir(), "bh-work-"));
+  const p = panel(true, "en", "IPSA", { state });
+  pickFrom = (items) => items.at(-1); dialog = folder;
+  await p.send({ type: "folder", path: folder });
+  await p.send({ type: "send", text: "draw it" });
+  const tab = (p.view as any).active, dir = join(folder, "dashboards", tab.name), page = join(dir, "dashboard.html");
+  tab.ownFolder = folder;
+  mkdirSync(dir, { recursive: true }); writeFileSync(page, "one"); writeFileSync(join(dir, "build.py"), "1");
+  await p.send({ type: "send", text: "add a tab" });
+  await p.send({ type: "ownDashboard" });
+  const history = sharing.history(page);
+  await history.list();
+  writeFileSync(page, "two");
+  await p.send({ type: "send", text: "another tab" });
+  const all = await history.list();
+  assert.deepEqual(all.map((v: any) => v.why), ["add a tab", "another tab"]);
+  assert.match(history.said(all[0]), /add a tab$/);
+  await history.use(all[0]);
+  assert.equal(readFileSync(page, "utf8"), "one");
+  assert.match((await history.list()).at(-1).why, /^Back to the version of /);
+  assert.deepEqual(readdirSync(join(state, "versions")), [`${tab.name}.git`], "with the chats, not in the project");
+  tab.shared = "/a/colleague/s";
+  assert.equal(sharing.history(page)?.use, undefined, "a colleague's is looked at only");
+  pickFrom = () => undefined; dialog = "";
+  p.view.dispose();
 });
