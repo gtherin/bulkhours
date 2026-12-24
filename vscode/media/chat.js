@@ -541,7 +541,26 @@
     pasted = [];
     drawThumbs();
   });
+  // Up and down: this person's earlier messages in this chat, then back to
+  // what was being written. In a text of several lines they move the cursor.
+  let past;      // { tab, at, text, draft } while one is shown
+  function recall(step) {
+    const s = lastState, mine = (s?.transcript || []).filter((e) => e.kind === "user" && (!e.by || e.by === s.me) && e.text.trim()).map((e) => e.text);
+    if (past && (past.tab !== s?.tab || past.text !== input.value)) past = undefined;      // changed: a message being written
+    const oneLine = input.scrollHeight < 2.5 * parseFloat(getComputedStyle(input).lineHeight || 20) && !input.value.includes("\n");
+    if (!past && (step > 0 || !(oneLine || input.selectionEnd === 0))) return false;
+    const from = past ? past.at : mine.length, draft = past ? past.draft : input.value;
+    let at = from + step;
+    while (at >= 0 && at < mine.length && mine[at] === input.value) at += step;            // the same asked twice
+    if (at < 0) return Boolean(past);
+    input.value = at >= mine.length ? draft : mine[at];
+    past = at >= mine.length ? undefined : { tab: s.tab, at, text: input.value, draft };
+    grow();
+    input.setSelectionRange(input.value.length, input.value.length);
+    return true;
+  }
   input.addEventListener("keydown", (ev) => {
+    if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && !(ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey || ev.isComposing) && recall(ev.key === "ArrowUp" ? -1 : 1)) return ev.preventDefault();
     if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); form.requestSubmit(); }
   });
   // One round button: send, or stop while the agent works.

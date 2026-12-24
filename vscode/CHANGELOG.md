@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.6 — 2026-12-24
+
+- Up and down arrows in the message box bring back your earlier messages in this chat, and then what you were writing.
+
 ## 1.8.5 — 2026-12-24
 
 - A shared dashboard comes with what builds it (page.html, data.json, build.py), encrypted like the rest: whoever may edit can build it again, and their change to a graph stays when its owner builds the page. Their build.py is still never run by the owner, only shown.
