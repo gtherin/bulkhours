@@ -466,14 +466,33 @@
     for (const p of asks) {
       const box = document.createElement("div");
       box.className = "ask";
-      box.innerHTML = `<p>${esc(p.title)}</p>${p.code ? `<pre>${esc(p.code)}</pre>` : ""}${p.why ? `<p class="why">${esc(p.why)}</p>` : ""}` + p.options.map((o) =>
+      box.innerHTML = `${p.changes ? "" : `<p>${esc(p.title)}</p>`}${p.code ? `<pre>${esc(p.code)}</pre>` : ""}${(p.changes || []).map(proposal).join("")}${p.why ? `<p class="why">${esc(p.why)}</p>` : ""}` + p.options.map((o) =>
         `<button data-id="${esc(o.id)}" class="${o.kind.startsWith("allow") ? "allow" : "reject"}">${esc(o.name)}</button>`).join("");
-      box.querySelectorAll("button").forEach((b) => b.onclick = () => {
+      box.querySelectorAll(".see").forEach((b) => b.onclick = () => vscode.postMessage({ type: "preview", id: p.id, i: Number(b.dataset.see) }));
+      box.querySelectorAll(".proposal pre").forEach((e, i) => e.onscroll = () => readTo.set(`${p.id}/${i}`, e.scrollTop));
+      box.querySelectorAll("button[data-id]").forEach((b) => b.onclick = () => {
         vscode.postMessage({ type: "permission", id: p.id, optionId: b.dataset.id });
         box.remove();
       });
       log.appendChild(box);
+      box.querySelectorAll(".proposal pre").forEach((e, i) => { e.scrollTop = readTo.get(`${p.id}/${i}`) || 0; });
     }
+  }
+
+  // How far a proposed change was read: kept when the panel draws again.
+  const readTo = new Map();
+  // One file of an edit in question: its lines, with the numbers they have now.
+  function proposal(c, i) {
+    const rows = c.hunks.map((h) => {
+      let n = h.line;
+      const lines = h.rows.map((r) => `<span class="row ${{ "+": "add", "-": "del" }[r.sign] || ""}"><i>${!c.whole || r.sign === "+" ? "" : n++}</i>${r.sign} ${esc(r.text)}</span>`);
+      return lines.join("");
+    }).join('<span class="row gap">⋯</span>');
+    const more = c.more ? `<span class="row gap">${esc(W.moreRows.replace("{n}", c.more))}</span>` : "";
+    // JupyterLab has no side-by-side editor: a link only to what was cut here.
+    const plain = document.querySelector("header.lab") && !c.more;
+    return `<div class="proposal"><p>${plain ? `<b title="${esc(c.path)}">${esc(short(c.path))}</b>` : `<button type="button" class="see" data-see="${i}" title="${esc(`${c.path}\n${W.seeInEditor}`)}">${esc(short(c.path))}</button>`}${c.isNew ? ` · ${esc(W.newFile)}` : ""} ${c.added ? `<span class="add">+${c.added}</span> ` : ""}${c.removed ? `<span class="del">−${c.removed}</span>` : ""}</p>`
+      + `<pre class="diff" tabindex="0">${rows || esc(W.noChange)}${more}</pre></div>`;
   }
 
   // -- pasted pictures ---------------------------------------------------------
