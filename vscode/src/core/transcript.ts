@@ -108,7 +108,7 @@ function editOf(raw: unknown): Diff[] {
 }
 
 function upsertTool(all: Transcript, u: ToolUpdate): Transcript {
-  const target = said(u.rawInput, "file_path") || said(u.rawInput, "command");
+  const target = said(u.rawInput, "file_path") || said(u.rawInput, "command") || [said(u.rawInput, "notebook").split("/").at(-1), said(u.rawInput, "cell")].filter(Boolean).join(" · ");
   // The second try of a denied call takes its place.
   const t = u.sessionUpdate === "tool_call" && target && said(u.rawInput, "sandbox_permissions")
     ? all.filter((e) => !(e.kind === "tool" && e.denied && e.target === target && e.title === u.title)) : all;

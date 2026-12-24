@@ -8,7 +8,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
-import type { Host } from "./acpSession.ts";
+import type { Host, ToolServer } from "./acpSession.ts";
 import type { Launch } from "./agents.ts";
 import type { Asked, FromKeeper, Going, Start, State, ToKeeper } from "./keeper.ts";
 import type { Rules } from "./workingFolder.ts";
@@ -67,11 +67,11 @@ export class KeptSession {
   get label(): string { return this.state.label; }
   get working(): boolean { return this.state.working; }
 
-  static async start(keep: Keep, launch: Launch, cwd: string, host: Host, version: string, resume: string | undefined, label: string): Promise<KeptSession | undefined> {
+  static async start(keep: Keep, launch: Launch, cwd: string, host: Host, version: string, resume: string | undefined, label: string, tools: ToolServer[] = []): Promise<KeptSession | undefined> {
     const sock = join(keep.dir, `${randomUUID().slice(0, 13)}.sock`);
     if (Buffer.byteLength(sock) > MAX_PATH) return undefined;
     mkdirSync(keep.dir, { recursive: true, mode: 0o700 });
-    const start: Start = { sock, dir: keep.dir, token: keep.token, label, launch, cwd, version, resume };
+    const start: Start = { sock, dir: keep.dir, token: keep.token, label, launch, cwd, version, resume, tools };
     const child = spawn(keep.command, keep.args, { detached: true, cwd: "/", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["pipe", "pipe", "ignore"] });
     const ready = await new Promise<boolean>((resolve) => {
       const late = setTimeout(() => { child.kill(); resolve(false); }, WAIT_MS);

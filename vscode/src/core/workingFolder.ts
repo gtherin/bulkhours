@@ -9,10 +9,10 @@ import { readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type Decision = "allow" | "reject" | "ask";
-export type Why = "inside" | "outside" | "protected" | "noFolder" | "notebook" | "csv" | "data" | "named" | "unconfined" | "fullAccess" | "byChoice";
+export type Why = "inside" | "outside" | "protected" | "noFolder" | "notebook" | "csv" | "data" | "named" | "unconfined" | "fullAccess" | "byChoice" | "cell";
 // `grant`: what "Always allow" would cover for this action - a folder, a file
 // or one exact command - and nothing when there is nothing to name.
-export type Grant = { kind: "folder" | "file" | "command"; of: string };
+export type Grant = { kind: "folder" | "file" | "command" | "notebook"; of: string };
 export type Verdict = { decision: Decision; why: Why; target: string; grant?: Grant };
 export type Action = { title?: string | null; kind?: string | null; rawInput?: unknown; locations?: string[] };
 // What the person chose for one conversation (the Permissions button).
@@ -100,7 +100,7 @@ function decideCommand(a: Action, wide: boolean, p: Permissions): Verdict {
   return { decision: "ask", why, target: command, ...(command ? { grant: { kind: "command", of: command } } : {}) };
 }
 
-function decideFile(a: Action, target: string, folder: string, home: string, p: Permissions): Verdict {
+function decideFile(a: Action, target: string, folder: string, home: string, p: Permissions, live = false): Verdict {
   const wide = tooWide(folder, home), here = !wide && inside(target, folder), parent = dirname(target);
   const file: Grant = { kind: "file", of: target };
   const around: Grant = tooWide(parent, home) ? file : { kind: "folder", of: parent };
@@ -112,7 +112,7 @@ function decideFile(a: Action, target: string, folder: string, home: string, p: 
   if (granted(p, "file", target)) return allow;
   const folders = p.grants.filter((g) => g.kind === "folder" && inside(target, g.of));
   if (!folders.length && !here) return p.outside === "refuse" ? no("byChoice") : wide ? ask("noFolder") : ask("outside", around);
-  if (/\.ipynb$/i.test(target)) return ask("notebook");
+  if (!live && /\.ipynb$/i.test(target)) return ask("notebook");
   if (/\.csv$/i.test(target)) return ask("csv");
   const isData = (path: string) => partsOf(path, folder, home).includes("data");
   if (isData(parent) && !folders.some((g) => isData(g.of))) return ask("data", around);
@@ -151,6 +151,19 @@ export function judge(r: Rules, action: Action): Verdict {
   const own: Grant[] = r.run && r.permissions.inside === "free" ? [{ kind: "folder", of: realPlace(r.run) }] : [];
   return decide(a, r.folder, r.home, r.only ? { inside: r.permissions.inside, outside: "refuse", grants: [{ kind: "folder", of: realPlace(r.only.page) }, ...own] }
     : { ...r.permissions, grants: [...r.permissions.grants, ...own] });
+}
+
+// A notebook open in JupyterLab, changed or run there (maqi_agent/
+// notebook_chat.py). Changing a cell follows the folder's rules. Running one
+// never does by itself: it is code with the person's full access, outside the
+// sandbox. "Always" is for one notebook, whatever its cells become.
+export function judgeNotebook(r: Rules, act: "edit" | "delete" | "run", path: string): Verdict {
+  const target = realPlace(path), folder = realPlace(r.folder), home = realPlace(r.home), p = r.permissions;
+  if (r.only) return { decision: "reject", why: "byChoice", target };
+  const change = decideFile({ kind: "edit" }, target, folder, home, p, true);
+  if (act !== "run" || change.decision === "reject") return change;
+  if (granted(p, "notebook", target)) return { decision: "allow", why: "inside", target };
+  return { decision: "ask", why: "cell", target, grant: { kind: "notebook", of: target } };
 }
 
 export function openTo(r: Rules, path: string): void {

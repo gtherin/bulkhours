@@ -4,6 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
+import type { McpServer } from "@agentclientprotocol/sdk";
 import {
   client, methods, ndJsonStream, PROTOCOL_VERSION,
   type RequestPermissionOutcome, type RequestPermissionRequest, type SessionUpdate, type StopReason,
@@ -61,7 +62,7 @@ export class AgentSession {
   // resume it, the conversation continues with its memory, otherwise a fresh
   // session starts (a resume that fails is never an error for the student).
   static async start(launch: Launch, cwd: string, host: Host, clientVersion = "0.1.0",
-                     resume?: string): Promise<AgentSession> {
+                     resume?: string, tools: ToolServer[] = []): Promise<AgentSession> {
     if (!existsSync(cwd)) throw new Error(`workspace folder "${cwd}" does not exist`);
     const child = spawn(launch.command, launch.args, {
       cwd, env: launch.alone ? launch.env : { ...process.env, ...launch.env }, stdio: ["pipe", "pipe", "pipe"],
@@ -77,7 +78,7 @@ export class AgentSession {
       Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
     ));
     try {
-      const opened = await Promise.race([failed, open(conn, cwd, clientVersion, resume)]);
+      const opened = await Promise.race([failed, open(conn, cwd, clientVersion, resume, tools)]);
       return new AgentSession(child, conn, opened, host);
     } catch (e) {
       conn.close(e);
@@ -127,9 +128,12 @@ function below(pid: number | undefined): number[] {
   } catch { return []; }
 }
 
+// Tools served to one chat, behind a secret of its own.
+export type ToolServer = McpServer;
+
 type Opened = { active: Active; images: boolean; canResume: boolean; resumed: boolean };
 
-async function open(conn: Connection, cwd: string, version: string, resume?: string): Promise<Opened> {
+async function open(conn: Connection, cwd: string, version: string, resume?: string, tools: ToolServer[] = []): Promise<Opened> {
   const init = await conn.agent.request(methods.agent.initialize, {
     protocolVersion: PROTOCOL_VERSION,
     clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
@@ -139,7 +143,7 @@ async function open(conn: Connection, cwd: string, version: string, resume?: str
   const canResume = Boolean(init.agentCapabilities?.sessionCapabilities?.resume);
   if (resume && canResume) {
     try {
-      const reply = await conn.agent.request(methods.agent.session.resume, { sessionId: resume, cwd, mcpServers: [] });
+      const reply = await conn.agent.request(methods.agent.session.resume, { sessionId: resume, cwd, mcpServers: tools });
       // The SDK builds its ordered update queue only around a session/new
       // reply (attachSession, private in @agentclientprotocol/sdk 2.4.0,
       // pinned); a resumed session gets the same queue the same way.
@@ -150,7 +154,7 @@ async function open(conn: Connection, cwd: string, version: string, resume?: str
       // gone, or refused: a fresh session below
     }
   }
-  const active = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
+  const active = await conn.agent.buildSession({ cwd, mcpServers: tools }).start();
   return { active, images, canResume, resumed: false };
 }
 

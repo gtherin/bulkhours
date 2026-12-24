@@ -160,7 +160,8 @@ a { color: var(--vscode-textLink-foreground); }
 .notice { align-self: center; font-size: .88em; color: var(--muted); text-align: center; }
 .ask { padding: 10px 12px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: var(--tint); }
 .ask p { margin: 0 0 8px; }
-.ask button { margin-right: 6px; }
+.ask pre { max-height: 14em; overflow: auto; margin: 0 0 8px; }
+.ask button { margin: 0 6px 4px 0; }
 
 /* the empty chat: a title and three questions to start from */
 .welcome { margin: auto 0; padding: 24px 6px; text-align: center; color: var(--muted); }

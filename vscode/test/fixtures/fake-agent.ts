@@ -26,6 +26,24 @@ const cancelled = new Set<string>();
 
 let caps: unknown = null;
 
+// The tool servers each session was given; "tool <name> <json>" calls one.
+const servers = new Map<string, any[]>();
+let rpc = 0;
+async function tool(server: any, name: string, args: object): Promise<string> {
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+  for (const h of server.headers) headers[h.name] = h.value;
+  const call = async (method: string, params: object, note = false) => {
+    const r = await fetch(server.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(note ? {} : { id: ++rpc }) }) });
+    const id = r.headers.get("mcp-session-id"), body = await r.text();
+    if (id) headers["mcp-session-id"] = id;
+    return note ? undefined : JSON.parse(body.split("\n").filter((l) => l.startsWith("data: {")).at(-1)?.slice(6) ?? body);
+  };
+  await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "0" } });
+  await call("notifications/initialized", {}, true);
+  const { result, error } = await call("tools/call", { name, arguments: args });
+  return error ? JSON.stringify(error) : result.content.map((c: any) => c.text ?? `<${c.mimeType} ${c.data.length}>`).join("\n");
+}
+
 agent({ name: "fake-agent" })
   .onNotification(methods.agent.session.cancel, ({ params }) => { cancelled.add(params.sessionId); })
   .onRequest(methods.agent.initialize, ({ params }) => {
@@ -36,9 +54,14 @@ agent({ name: "fake-agent" })
         ...(store ? { sessionCapabilities: { resume: {} } } : {}),
       } };
   })
-  .onRequest(methods.agent.session.new, ({ params }) => ({ sessionId: store ? `s-${process.pid}-${nextId++}` : `s-${params.cwd}` }))
+  .onRequest(methods.agent.session.new, ({ params }) => {
+    const sessionId = store ? `s-${process.pid}-${nextId++}` : `s-${params.cwd}`;
+    servers.set(sessionId, params.mcpServers);
+    return { sessionId };
+  })
   .onRequest(methods.agent.session.resume, ({ params }) => {
     if (!store || !existsSync(memory(params.sessionId))) throw new Error(`no saved session ${params.sessionId}`);
+    servers.set(params.sessionId, params.mcpServers ?? []);
     return {};
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
@@ -54,6 +77,10 @@ agent({ name: "fake-agent" })
     if (verb === "whoami") {
       // The session name and run directory the client handed over.
       await say(client, params.sessionId, `${process.env.GATEKA_SESSION_NAME}|${process.env.GATEKA_SESSION_DIR}`);
+    } else if (verb === "tools") {
+      await say(client, params.sessionId, `tools=${(servers.get(params.sessionId) ?? []).map((s) => `${s.name} ${s.headers[0].value}`).join(",") || "none"}`);
+    } else if (verb === "tool") {
+      await say(client, params.sessionId, await tool(servers.get(params.sessionId)![0], path, JSON.parse(text.slice(verb.length + path.length + 2))));
     } else if (verb === "caps") {
       await say(client, params.sessionId, JSON.stringify(caps));
     } else if (verb === "context") {

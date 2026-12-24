@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decide, defaults, inside, judge, projectsIn, tooWide, type Grant, type Permissions } from "../src/core/workingFolder.ts";
+import { decide, defaults, inside, judge, projectsIn, tooWide, type Grant, type Permissions, judgeNotebook } from "../src/core/workingFolder.ts";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "wf-home-")));
 const project = join(home, "project");
@@ -112,4 +112,13 @@ test("a conversation's own run directory is written to like its folder, what is 
   const at = (path: string, permissions = defaults()) => judge({ folder, home, permissions, trusted: true, run }, { title: "write", rawInput: { file_path: path, sandbox_permissions: "workspace-write" } }).decision;
   assert.deepEqual([join(run, "tools/a.py"), join(run, "../b/a.py"), join(home, "x.py"), join(folder, "a.py")].map((f) => at(f)), ["allow", "ask", "ask", "allow"]);
   assert.equal(at(join(run, "tools/a.py"), { ...defaults(), inside: "ask", outside: "refuse" }), "reject", "the person's tighter choice holds there too");
+});
+
+test("notebook cells: changed in the folder, never run without a yes, closed in a colleague's chat", () => {
+  const go = (act: "edit" | "run", path: string, over: object = {}, only?: any) => judgeNotebook({ folder: "/h/p", home: "/h", permissions: { ...defaults(), ...over }, trusted: true, only }, act, path).decision;
+  assert.deepEqual([go("edit", "/h/p/a.ipynb"), go("run", "/h/p/a.ipynb"), go("edit", "/h/q/a.ipynb"), go("run", "/h/q/a.ipynb")], ["allow", "ask", "ask", "ask"]);
+  const always = { grants: [{ kind: "notebook", of: "/h/p/a.ipynb" }] }, theirs = { folder: "/h/p", page: "/h/p", own: "/h/o" };
+  assert.deepEqual([go("run", "/h/p/a.ipynb", always), go("run", "/h/p/b.ipynb", always)], ["allow", "ask"]);
+  assert.deepEqual([go("run", "/h/p/a.ipynb", { ...always, inside: "read" }), go("run", "/h/q/a.ipynb", { outside: "refuse" })], ["reject", "reject"]);
+  assert.deepEqual([go("edit", "/h/p/a.ipynb", always, theirs), go("run", "/h/p/a.ipynb", always, theirs)], ["reject", "reject"]);
 });

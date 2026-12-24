@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0 — 2026-12-24
+
+- In JupyterLab, the assistant reads, changes and runs notebook cells: on the notebook's own kernel, with the output written in the open notebook, and it reads the result (its pictures too, for models that see).
+- Running a cell is always asked first, with the text that will run: once, or "Always run cells of <notebook> in this chat". A cell that changed in between is not run. Stop interrupts the cell.
+- Changing a cell follows the working folder's rules. None of this is open in a colleague's shared chat.
+
 ## 1.9.0 — 2026-12-24
 
 - A dashboard has versions: its page, its numbers and the code that makes it are kept in git after each answer that changed them, and when a colleague's change arrives. The arrows on the page go through them; "Use this version" brings one back as a new version, so none is lost.
