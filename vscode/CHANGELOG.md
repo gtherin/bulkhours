@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.3 — 2026-12-24
+
+- A renamed chat's dashboard folder takes its new name, at once or at the next question when an answer is being written.
+- In a chat others may write in, the folder's tooltip says that only its owner can allow anything outside the folder.
+- A round button goes back to the last message when it is out of sight.
+- In JupyterLab, a button at the top opens the chat large, in the main area, and puts it back.
+- What is being written, pictures included, is still there after the panel is reloaded.
+- A message waiting its turn is read on the panel's full width; its picture count no longer breaks letter by letter.
+
 ## 1.8.2 — 2026-12-23
 
 - MaQI in JupyterLab: the empty panel says that questions asked there are recorded, as the chat it replaces said.

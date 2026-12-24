@@ -372,6 +372,7 @@ export class ConversationStore {
     const dates = new Map<number, { at: number; done?: number }>();
     let transcript: Transcript = [];
     let title = "";
+    const titles: string[] = [];
     let name = "";
     let questions = 0;
     let pending = false;      // its last request has no answer and no end
@@ -386,7 +387,7 @@ export class ConversationStore {
       else if (l.t === "session" && header) header = { ...header, agent: l.agent, session: l.session, model: l.model };
       // An agent's session stays in its folder: the next one starts afresh.
       else if (l.t === "folder" && header) header = { ...header, cwd: l.cwd, session: "" };
-      else if (l.t === "title") title = l.title;
+      else if (l.t === "title") titles.push(title = l.title);
       else if (l.t === "turn") { turn = l.n; by = l.by; }
       else if (l.t === "shared") shared = l.file;
       else if (l.t === "dashboard") board = l.dir;
@@ -403,7 +404,7 @@ export class ConversationStore {
       let n = -1;
       transcript = transcript.map((e) => (e.kind === "user" && dates.has(++n) && !e.at ? { ...e, ...dates.get(n) } : e));
     }
-    return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, board, conversation: new Conversation(file) } : undefined;
+    return header ? { header, transcript, title, name, questions, pending, started, turn, by, shared, board, titles, conversation: new Conversation(file) } : undefined;
   }
 
   // The project's conversations that hold at least one question, newest first;
@@ -451,7 +452,8 @@ export type Opened = { header: Header; transcript: Transcript; title: string; na
   pending: boolean; started: boolean; conversation: Conversation;
   // A chat several write in: its last turn and who asked, and the shared file it follows.
   turn: number; by: string; shared: string;
-  board: string };
+  board: string;
+  titles: string[] };     // those it was given, the present one last
 
 // A turn written twice (1.4.0, one chat open in two windows) is read once: the
 // first, a question no answer followed, gives way to the same turn after it.

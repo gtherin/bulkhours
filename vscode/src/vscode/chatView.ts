@@ -13,7 +13,7 @@ import { starterOf, Tab, type Pasted, type TabHost } from "./tab.ts";
 import { pythonFor } from "./python.ts";
 import { avatarData, type FileRef } from "../core/fileLinks.ts";
 import type { PageState } from "../core/render.ts";
-import { showLink, showPage, tellPages, type PageSharing } from "./renderEditor.ts";
+import { movePage, showLink, showPage, tellPages, type PageSharing } from "./renderEditor.ts";
 import { userInfo } from "node:os";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
@@ -981,6 +981,10 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     }
   }
 
+  boardMoved(from: string, to: string): void {
+    this.dashboardsCache = this.boardCache = undefined;
+    movePage(from, to, this.lang, this.sharing);
+  }
   changed(tab: Tab): void {
     this.note(tab);
     if (tab === this.active) { if (tab.title !== this.title || this.view?.description !== tab.title) this.showTitle(tab.title); void this.render(); }
@@ -1151,7 +1155,7 @@ const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send",
   "suggestGraphs", "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "recentTitle", "bringJupyter", "questionsCount", "pasteCode", "readOnly", "folderMove", "permShortAsk", "permShortRead", "runPending", "pendingHint",
   "folderTitle", "folderChoose", "folderFixed", "folderNone", "folderNoneHint", "dashboardOpen", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "dashboardTheirHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn", "sendLater", "waitingSend", "waitingDrop", "waitingHurry", "waitingImages",
-  "permInside", "permFree", "permAsk", "permRead", "permOutside", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
+  "permInside", "permFree", "permAsk", "permRead", "permOutside", "permOthers", "toBottom", "permAskOut", "permRefuse", "permAlways", "permNone", "permDrop", "permAdd", "permFixed",
   "python", "changedTitle", "changedOpen", "undo", "redo", "undoHint", "redoHint", "undoCommands", "needsAccess"];
 
 function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, lang: Lang): string {
@@ -1176,6 +1180,7 @@ function panelHtml(webview: vscode.Webview, media: vscode.Uri, school: School, l
 <div id="folder" role="toolbar" aria-label="${words.folderTitle.replace(/"/g, "&quot;")}" hidden></div>
 <div id="permissions" hidden></div>
 <div id="log" role="log" aria-live="polite"></div>
+<button type="button" id="down" hidden title="${words.toBottom.replace(/"/g, "&quot;")}" aria-label="${words.toBottom.replace(/"/g, "&quot;")}"></button>
 <div id="changes" hidden></div>
 <script type="application/json" id="words">${data}</script>
 <form id="ask" hidden><div id="budgetline" hidden><span class="fill"></span></div>

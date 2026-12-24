@@ -4,6 +4,7 @@ body { background: var(--vscode-sideBar-background); }
 header.lab { position: relative; flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 2px 6px 0 12px; }
 header.lab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .95em; }
 header.lab button.icon { width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+header.lab button.icon[hidden] { display: none; }
 header.lab button.icon:hover, header.lab button.icon[aria-expanded="true"] { color: var(--vscode-foreground); background: var(--surface); }
 .ic { display: inline-grid; flex: none; } .ic svg { width: 16px; height: 16px; fill: currentColor; }
 .menu { position: absolute; top: 100%; right: 6px; z-index: 40; min-width: 190px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
@@ -34,3 +35,5 @@ header.lab button.icon:hover, header.lab button.icon[aria-expanded="true"] { col
 .read .del { color: var(--vscode-gitDecoration-deletedResourceForeground); } .read .add { color: var(--vscode-gitDecoration-addedResourceForeground); }
 .said { position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 60; padding: 9px 12px; border-radius: var(--radius-sm); border-left: 3px solid var(--accent); background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px rgb(0 0 0 / .25); cursor: pointer; }
 .said.warn { border-left-color: var(--vscode-editorWarning-foreground); }
+/* In the main area: a line stays readable, in the middle. */
+@media (min-width: 900px) { #log { padding-inline: calc(50% - 410px); } #ask { margin-inline: calc(50% - 410px); } }

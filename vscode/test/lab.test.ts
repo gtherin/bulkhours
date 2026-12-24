@@ -44,6 +44,9 @@ test("a chat from JupyterLab is offered and opened; answers count only from the 
   assert.ok(!heard.some((m) => m.msg?.transcript?.length), "not their question");
   say({ from: "a", msg: { lab: "answer", ask: ask.ask, value: i } });
   assert.equal((await wait((m) => m.msg?.transcript?.length)).msg.transcript[0].text, "Which ports?");
+  const name = (await wait((m) => m.msg?.lab === "title" && m.msg.title)).msg.title, before = heard.length;
+  say({ from: "a", msg: { type: "ready" } });
+  await wait((m) => heard.indexOf(m) >= before && m.msg?.lab === "title" && m.msg.title === name);      // a page drawn again shows it
   say({ from: "a", msg: { lab: "command", id: "signOut" } }); say({ from: "a", msg: "rubbish" });
   assert.equal((await get(31, "")).status, 200, "still there");
 });

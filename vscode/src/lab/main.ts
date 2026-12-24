@@ -58,7 +58,7 @@ const ctx = { extensionPath: extension, extensionUri: Uri.file(extension), works
 const creds = new PlatformKeys(school.connection, lang);
 const chat = new ChatView(ctx, school, creds, log as unknown as VS.OutputChannel, lang);
 
-let page = "", toChat: (m: any) => unknown = () => {};
+let page = "", named = "", toChat: (m: any) => unknown = () => {};
 const view = {
   webview: {
     options: {}, cspSource: "'self'",
@@ -69,13 +69,14 @@ const view = {
     onDidReceiveMessage: (f: (m: any) => unknown) => { toChat = f; return { dispose() {} }; },
   },
   show: () => host.page.tell({ lab: "show" }),
-  set description(title: string) { out({ msg: { lab: "title", title } }); },
+  get description() { return named; },
+  set description(title: string) { named = title; out({ msg: { lab: "title", title } }); },
 };
 
 // The panel's page, with JupyterLab's colours, its way back and a header.
 function forLab(html: string): string {
   const nonce = html.match(/'nonce-([^']+)'/)?.[1] ?? "";
-  const words = { newTab: t(lang, "newTab"), ok: "OK", cancel: lang === "fr" ? "Annuler" : "Cancel", noChange: MESSAGES[lang].noChange,
+  const words = { newTab: t(lang, "newTab"), expand: lang === "fr" ? "Ouvrir en grand" : "Open in the main area", dock: lang === "fr" ? "Remettre dans le panneau" : "Back to the side panel", ok: "OK", cancel: lang === "fr" ? "Annuler" : "Cancel", noChange: MESSAGES[lang].noChange,
     menu: [["history", lang === "fr" ? "Tous les chats" : "All chats"], ["rename", lang === "fr" ? "Renommer le chat" : "Rename chat"],
       ["links", lang === "fr" ? `Liens ${school.title}` : `${school.title} links`], ["restart", lang === "fr" ? "Redémarrer l'assistant" : "Restart the assistant"]],
     version: `${school.title} ${manifest.version}`, lost: lang === "fr" ? "Connexion perdue, nouvel essai…" : "Connection lost, trying again…" };
@@ -112,7 +113,7 @@ function heard(m: In): unknown {
   if (!said || typeof said !== "object" || !pages.has(m.from)) return;
   if (said.lab !== "context" && said.lab !== "pageClosed") front = m.from;
   switch (said.lab) {
-    case undefined: return toChat(said);
+    case undefined: if (said.type === "ready") out({ msg: { lab: "title", title: named } }); return toChat(said);
     case "answer": { const a = asked.get(said.ask); if (a?.to === m.from) { asked.delete(said.ask); a.answer(said.value); } return; }
     case "command": return FROM_HEADER.has(said.id) ? commands.executeCommand(`${school.prefix}.${said.id}`) : undefined;
     // What JupyterLab has in front, as paths of the server's folder.

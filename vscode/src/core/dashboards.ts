@@ -71,6 +71,15 @@ function settle(page: string): void {
   const before = join(dirname(page), `${basename(dirname(page))}.html`), at = (f: string) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   if (at(before) > at(page)) renameSync(before, page);
 }
+// The chat was given another name: the folder made for its dashboard takes it
+// (owner, 2026-12-24: "the dashboard has been renamed... how come the old name
+// ?"). Not one the person named otherwise, and never onto another. `names`:
+// those the chat has had. Where it is now, or nothing if it stays.
+export function renamedBoard(dir: string, names: string[], name: string): string | undefined {
+  const to = join(dirname(dir), name);
+  if (to === dir || basename(dirname(dir)) !== "dashboards" || !names.includes(basename(dir)) || !existsSync(dir) || existsSync(to)) return undefined;
+  try { renameSync(dir, to); return to; } catch { return undefined; }
+}
 export function hasOwn(dir: string, starter: string): boolean {
   const page = join(dir, DASHBOARD), build = join(dir, "build.py");
   settle(page);

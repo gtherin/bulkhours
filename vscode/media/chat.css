@@ -106,6 +106,13 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 @keyframes breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
 /* -- the conversation ------------------------------------------------------- */
+/* Over the log's last lines, in the middle: it takes no room of its own. */
+#down { flex: none; align-self: center; z-index: 1; width: 28px; height: 28px; margin: -36px 0 8px; padding: 0; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); color: var(--vscode-foreground);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .25); cursor: pointer; }
+#down[hidden] { display: none; }
+#down:hover { border-color: var(--accent); }
+#down svg { width: 14px; height: 14px; fill: currentColor; transform: rotate(180deg); }
 #log { flex: 1; overflow: hidden auto; padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 12px; }
 .head { display: flex; align-items: center; gap: 6px; margin-bottom: -7px; font-size: .85em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .head.by { align-self: flex-end; }
@@ -219,8 +226,10 @@ select.pill option { color: var(--vscode-dropdown-foreground); background: var(-
 #go:hover:not(:disabled) { transform: translateY(-1px); }
 #go:disabled { opacity: .35; cursor: default; }
 #later svg { width: 14px; height: 14px; fill: currentColor; }
-.msg.waits { display: flex; gap: 8px; align-items: baseline; border-style: dashed; color: var(--muted); }
-.msg.waits span { white-space: pre-wrap; max-height: 6em; overflow: auto; }
+.msg.waits { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; border-style: dashed; color: var(--muted); }
+.msg.waits i { font-size: .9em; white-space: nowrap; }
+.msg.waits span + button, .msg.waits i + button { margin-left: auto; }
+.msg.waits span { flex: 1 1 100%; white-space: pre-wrap; max-height: 6em; overflow: auto; }
 .msg.waits button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 2px; font-size: 1.1em; }
 .msg.waits button:hover { color: var(--vscode-foreground); }
 .msg.waits svg { width: 12px; height: 12px; fill: currentColor; vertical-align: -1px; }

@@ -61,7 +61,7 @@ mock.module("vscode", {
 const pages: string[] = [];
 let sharing: any;          // what a page asks: who it is shared with, and to change it
 const links: string[] = [];
-mock.module("../src/vscode/renderEditor.ts", { namedExports: { showPage: (file: string, _lang: string, s: any) => { pages.push(file); sharing = s; }, tellPages: () => {},
+mock.module("../src/vscode/renderEditor.ts", { namedExports: { movePage: (from: string, to: string) => { if (pages.at(-1) === from) pages.push(to); }, showPage: (file: string, _lang: string, s: any) => { pages.push(file); sharing = s; }, tellPages: () => {},
   showLink: async (url: string) => { links.push(url); } } });
 
 const { ChatView } = await import("../src/vscode/chatView.ts");
@@ -632,6 +632,36 @@ test("a chat is renamed before its first question too, and starts with that name
   const c = p.view.conversations().find((x: any) => x.title === "Ports study");
   assert.equal(p.view.store.read(c!.file)!.name.startsWith("ports-study"), true);
   p.view.dispose();
+});
+
+test("a renamed chat's dashboard folder takes its name, once nobody works in it, and never another chat's", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bh-home-")), was = process.env.HOME, a = join(home, "a");
+  mkdirSync(a); process.env.HOME = home;
+  try {
+    const p = panel(true, "en", "IPSA", { workspace: new Map([["bulkhours.workingFolder", a]]) }), tab = () => (p.view as any).active;
+    const at = (n: string) => join(a, "dashboards", n), has = (n: string) => existsSync(join(at(n), "dashboard.html"));
+    await p.send({ type: "ready" });
+    await p.send({ type: "send", text: "here i do care about ports" });
+    const first = tab().name;
+    mkdirSync(at(first), { recursive: true }); writeFileSync(join(at(first), "dashboard.html"), "<p>ports</p>");
+    await p.send({ type: "ownDashboard" });
+    await p.send({ type: "send", text: "again" });
+    assert.ok(has(first), "a chat nobody renamed keeps its folder");
+    await p.view.rename("Ports");
+    assert.deepEqual([has(first), has("ports"), tab().pageDir(), p.view.store.read(tab().conversation.file)!.board], [false, true, at("ports"), at("ports")]);
+    assert.equal(pages.at(-1), join(at("ports"), "dashboard.html"), "the open tab goes on at the new place");
+    const turn = p.send({ type: "send", text: "wait" });
+    await until(() => p.last()?.busy);
+    await p.view.rename("Harbours");
+    assert.ok(has("ports"), "not under an answer being written");
+    await turn;
+    await p.send({ type: "send", text: "next" });
+    assert.ok(has("harbours") && !has("ports"), "at the next question");
+    mkdirSync(at("ships")); writeFileSync(join(at("ships"), "dashboard.html"), "another chat's");
+    await p.view.rename("Ships");
+    assert.deepEqual([tab().pageDir(), readFileSync(join(at("ships"), "dashboard.html"), "utf8")], [at("harbours"), "another chat's"]);
+    p.view.dispose();
+  } finally { process.env.HOME = was; }
 });
 
 test("a chat keeps its dashboard when its folder changes, one without can take one that exists; its assistant is told", async () => {
@@ -1230,8 +1260,11 @@ test("two people write in one chat: one at a time, each named, each agent told w
     assert.equal(pages.at(-1), boards[1]);
     assert.deepEqual([sharing.of(boards[1]).fixed, sharing.of(boards[1]).people.map((x: any) => x.name)], [true, ["ann", "simon"]], "the chat's people");
     await p.send({ type: "rename", id: p.last().tab, title: "Harbours" });
+    const moved = () => { boards[0] = join((p.view as any).active.pageDir(), "dashboard.html"); };
+    moved();
     assert.equal((p.view as any).sharing.title(boards[0]), "ds-Harbours", "the page's tab follows the chat's name");
     await p.send({ type: "rename", id: p.last().tab, title: "a name much longer than any tab should be" });
+    moved();
     assert.equal((p.view as any).sharing.title(boards[0]), "ds-a name much longer than any t…");
     (p.view as any).sharedNow(true);
     const asking = ask(c, "change the dashboard");
