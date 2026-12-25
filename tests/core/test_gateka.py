@@ -51,7 +51,7 @@ def cell(**more):
 def test_the_pass_fills_the_config(start):
     _, cfg = start(locked=True)
     assert (cfg["email"], cfg["subject"], cfg["virtual_room"], cfg["notebook_id"]) == ("bob@x.org", "hpc", "toy", "71Kernel")
-    assert cfg["71Kernel"]["is_locked"] == ";toy" and cfg["exercices"] == "a;b" and not tools.is_admin(cfg)
+    assert cfg["71Kernel"]["is_locked"] == ";toy;" and cfg["exercices"] == "a;b" and not tools.is_admin(cfg)
 
 
 def test_a_teacher_is_an_admin_with_the_classroom(start):
@@ -100,10 +100,36 @@ def test_the_pass_is_not_kept_in_the_config(start):
     assert "pass" not in cfg and "a1.x" not in open(tools.safe()).read()
 
 
-def test_settings_are_not_written_from_a_notebook(start):
-    _, cfg = start(teacher=True)
-    with pytest.raises(gateka.Refused):
-        firebase.save_config("global", cfg)
+ROOMS = {"toy": ["zoe@x.org"], "new": ["bob@x.org"]}
+
+
+def test_people_are_not_changed_from_a_notebook(start, capsys):
+    web, cfg = start(teacher=True, classrooms=ROOMS)
+    firebase.save_config("global", cfg)
+    assert "bulkhours.fr" in capsys.readouterr().out and len(web.asked) == 1
+
+
+def test_a_teacher_switches_classroom_with_one_pass(start):
+    web, cfg = start({"zoe@x.org": {"answer": "1"}}, {"cleared": 1}, teacher=True, classrooms=ROOMS)
+    assert cfg["global"]["virtual_rooms"] == "toy;new" and "bob@x.org" in cfg["global"]["new"]
+    firebase.get_collection("a", cinfo=cell(virtual_room="new")).stream()
+    assert firebase.get_collection("a", cinfo=cell()).clear_grades() == 1
+    assert [asked[:2] for asked in web.asked[1:]] == [("GET", "/exercises/a/answers?classroom=new"), ("DELETE", "/exercises/a/grades")]
+
+
+def test_a_lock_changed_in_the_dashboard_is_sent(start):
+    web, cfg = start({}, {}, teacher=True, classrooms=ROOMS, locked_in=["new"])
+    assert cfg["71Kernel"]["is_locked"] == ";new;"
+    cfg["71Kernel"]["is_locked"] = ";toy;"
+    firebase.save_config("71Kernel", cfg)
+    assert [asked[:2] for asked in web.asked[1:]] == [("PUT", "/sheet/lock?classroom=toy"), ("DELETE", "/sheet/lock?classroom=new")]
+
+
+def test_the_summary_reads_and_writes_its_notes(start):
+    web, _ = start({"zoe@x.org": 12}, {"kept": 1}, teacher=True, classrooms=ROOMS)
+    assert firebase.get_document(question_id="hpc_new_72Two_info", user="grades").get().to_dict() == {"zoe@x.org": 12}
+    firebase.get_document(question="info", user="grades", cinfo=cell()).set({"zoe@x.org": 12, "bob@x.org": float("nan")})
+    assert web.asked[1][1] == "/notes/grades?sheet=72Two&classroom=new" and web.asked[2] == ("PUT", "/notes/grades?sheet=71Kernel&classroom=toy", {"zoe@x.org": 12})
 
 
 def test_without_a_pass_the_old_way_is_used(monkeypatch):

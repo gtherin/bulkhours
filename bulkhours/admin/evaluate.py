@@ -118,6 +118,10 @@ def create_evaluation_buttonanswer(cell_id, cuser, cfg, student_data, teacher_da
 
 
 def clean_grades(cell_id, **kwargs):
+    if core.gateka.Session.current is not None:
+        cfg = core.tools.get_config(is_new_format=True)
+        return core.firebase.get_collection(cell_id, cinfo=cfg).clear_grades()
+
     cell_answers = answers.get_answers(cell_id, **kwargs)
     cfg = core.tools.get_config(is_new_format=True)
     for cuser, answer in cell_answers.items():

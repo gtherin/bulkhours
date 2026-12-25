@@ -5,7 +5,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from .tools import REF_USER
 
@@ -27,6 +27,7 @@ WHY = {
     "teacher-only": ("Réservé au professeur", "For the teacher only"),
     "other-place": ("Ce notebook n'ouvre que sa propre classe", "This notebook only opens its own classroom"),
     "not-here": ("Cette action se fait sur bulkhours.fr", "This action is done on bulkhours.fr"),
+    "settings": ("Les élèves et les classes se gèrent sur bulkhours.fr", "Students and classrooms are managed on bulkhours.fr"),
     "unreachable": ("bulkhours.fr ne répond pas: réessayez dans un instant", "bulkhours.fr does not answer: try again in a moment"),
 }
 
@@ -67,7 +68,8 @@ class Session:
         except Refused as refused:
             self.refused = refused
             return
-        self.place = "_".join(self.sheet[k] for k in ("course", "classroom", "sheet")) + "_"
+        self.rooms = self.sheet.get("classrooms") or {self.sheet["classroom"]: self.sheet.get("people", [self.sheet["email"]])}
+        self.locked_in = self.sheet.get("locked_in", [self.sheet["classroom"]] if self.sheet["locked"] else [])
 
     def call(self, method, path, body=None):
         data = None if method in ("GET", "DELETE") else json.dumps(body or {}).encode()
@@ -91,14 +93,27 @@ class Session:
             raise self.refused
         return Collection(self, question_id)
 
+    def split(self, question_id):
+        for room in self.rooms:
+            start = f"{self.sheet['course']}_{room}_"
+            if question_id.startswith(start):
+                return room, question_id[len(start):]
+        raise Refused("other-place")
+
+    def lock(self, wanted):
+        for room in self.rooms:
+            if (room in wanted) != (room in self.locked_in):
+                self.call("PUT" if room in wanted else "DELETE", "/sheet/lock?" + urlencode({"classroom": room}))
+        self.locked_in = [room for room in self.rooms if room in wanted]
+
     def settings(self):
-        people = self.sheet.get("people", [self.sheet["email"]])
-        room = self.sheet["classroom"]
+        locks = "".join(f";{room}" for room in self.locked_in)
         return {
             "global": {"admins": self.sheet["email"] if self.sheet["teacher"] else "-", "chatgpt": False, "norm20": True,
-                       "language": "fr", "restricted": False, "virtual_rooms": room, room: ";".join([*people, REF_USER])},
+                       "language": "fr", "restricted": False, "virtual_rooms": ";".join(self.rooms),
+                       **{room: ";".join(dict.fromkeys([*people, REF_USER])) for room, people in self.rooms.items()}},
             self.sheet["sheet"]: {"exercices": ";".join(self.sheet["exercises"]),
-                                  "is_locked": f";{room}" if self.sheet["locked"] else ""},
+                                  "is_locked": locks and locks + ";"},
         }
 
 
@@ -133,44 +148,76 @@ class Collection:
         self.is_log = question_id.endswith("_log")
 
     @property
-    def path(self):
-        if not self.question_id.startswith(self.session.place):
+    def note_of(self):
+        rest = self.session.split(self.question_id)[1]
+        return rest[:-len("_info")] if rest.endswith("_info") else None
+
+    def path(self, verb=""):
+        room, rest = self.session.split(self.question_id)
+        sheet = self.session.sheet["sheet"] + "_"
+        if not rest.startswith(sheet):
             raise Refused("other-place")
-        return "/exercises/" + quote(self.question_id[len(self.session.place):], safe="")
+        where = "" if room == self.session.sheet["classroom"] else "?" + urlencode({"classroom": room})
+        return "/exercises/" + quote(rest[len(sheet):], safe="") + verb + where
+
+    def note(self, kind):
+        room = self.session.split(self.question_id)[0]
+        return f"/notes/{kind}?" + urlencode({"sheet": self.note_of, "classroom": room})
 
     def document(self, user):
         return Document(self, user)
 
     def stream(self):
-        return [Document(self, user, data) for user, data in self.session.call("GET", self.path + "/answers").items()]
+        return [Document(self, user, data) for user, data in self.session.call("GET", self.path("/answers")).items()]
 
     def read(self, user):
         if self.is_info:
             return self.session.settings().get(user)
+        if self.note_of:
+            return self.session.call("GET", self.note(user))
         if user in (self.me, REF_USER):
-            return self.session.call("GET", self.path)["answer" if user == self.me else "correction"]
-        return self.session.call("GET", self.path + "/answers").get(user)
+            return self.session.call("GET", self.path())["correction" if user == REF_USER else "answer"]
+        return self.session.call("GET", self.path("/answers")).get(user)
 
     def write(self, user, data):
         if self.is_log:  # the server writes it with the answer
             return
         if self.is_info:
-            raise Refused("not-here")
-        if user == REF_USER:
+            self.write_settings(user, data)
+        elif self.note_of:
+            self.write_note(user, data)
+        elif user == REF_USER:
             fields = {k: v for k, v in data.items() if isinstance(v, str)}
-            self.session.call("PUT", self.path + "/correction", {"fields": fields, "visible": data.get("visible", True)})
+            self.session.call("PUT", self.path("/correction"), {"fields": fields, "visible": data.get("visible", True)})
         elif graders := [k[6:] for k in data if k in ("grade_man", "grade_ana", "grade_bot")]:
             self.grade(user, data, graders)
         elif user == self.me:
-            self.session.call("POST", self.path + "/answer", {
-                "request": uuid.uuid4().hex, "fields": {k: v for k, v in data.items() if isinstance(v, str)},
-                "ip": os.environ.get("IPADDRESS", ""), "host": os.environ.get("HOSTNAME", "")})
+            self.answer(data)
         else:
             raise Refused("not-here")
 
+    def answer(self, data):
+        self.session.call("POST", self.path("/answer"), {
+            "request": uuid.uuid4().hex, "fields": {k: v for k, v in data.items() if isinstance(v, str)},
+            "ip": os.environ.get("IPADDRESS", ""), "host": os.environ.get("HOSTNAME", "")})
+
+    def write_note(self, kind, data):
+        if self.note_of != self.session.sheet["sheet"]:
+            raise Refused("other-place")
+        self.session.call("PUT", self.note(kind), {who: value for who, value in data.items() if value == value})
+
+    def write_settings(self, name, data):
+        if name == self.session.sheet["sheet"]:
+            self.session.lock(data.get("is_locked", "").split(";"))
+        else:
+            print("ℹ️ " + " / ".join(WHY["settings"]))
+
+    def clear_grades(self):
+        return self.session.call("DELETE", self.path("/grades"))["cleared"]
+
     def grade(self, user, data, graders):
         for g in graders:
-            self.session.call("POST", self.path + "/grade", {"grader": g, "email": user, "score": float(data[f"grade_{g}"]),
+            self.session.call("POST", self.path("/grade"), {"grader": g, "email": user, "score": float(data[f"grade_{g}"]),
                                                              "comment": str(data.get(f"grade_{g}_comment", ""))})
 
     def delete(self, user):
@@ -178,4 +225,4 @@ class Collection:
             return
         if user != REF_USER:
             raise Refused("not-here")
-        self.session.call("DELETE", self.path + "/correction")
+        self.session.call("DELETE", self.path("/correction"))
