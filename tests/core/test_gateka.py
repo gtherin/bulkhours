@@ -67,7 +67,7 @@ def test_a_retry_keeps_the_same_request(start, capsys):
     assert "submited" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("answer, said", [((409, "locked"), "anymore"), ((409, "published"), "published"), ((404, "unknown-exercise"), "does not exist"),
+@pytest.mark.parametrize("answer, said", [((422, "empty"), "run the cell"), ((409, "locked"), "anymore"), ((409, "published"), "published"), ((404, "unknown-exercise"), "does not exist"),
                                           (413, "does not answer")])
 def test_a_refusal_is_said_and_nothing_else(start, capsys, answer, said):
     start({"answer": None, "correction": None}, {"answer": None, "correction": None}, answer)
