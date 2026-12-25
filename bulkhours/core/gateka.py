@@ -14,6 +14,10 @@ ATTEMPTS, PAUSE, TIMEOUT = 3, 2, 30
 WHY = {
     "pass": ("L'accès de ce notebook n'est plus valable: rouvrez-le depuis bulkhours.fr",
              "This notebook's access is no longer valid: open it again from bulkhours.fr"),
+    "cancelled": ("L'accès de ce notebook a été coupé: contactez le professeur",
+                  "This notebook's access was cut off: contact the teacher"),
+    "expired": ("La période d'accès de ce notebook est terminée", "This notebook's access period is over"),
+    "not-granted": ("Ce notebook ne permet pas cette action", "This notebook does not allow this action"),
     "not-yours": ("Vous n'êtes plus inscrit dans cette classe: contactez le professeur",
                   "You are no longer enrolled in this classroom: contact the teacher"),
     "locked": ("Les réponses ne peuvent plus être soumises pour ce notebook",

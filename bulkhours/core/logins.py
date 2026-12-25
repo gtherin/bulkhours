@@ -107,6 +107,11 @@ def init_from_token(token, ktoken, packages=None, link=None):
     print(f"""⚠️\x1b[41m\x1b[37mYour token does not seem to be valid. Service might be limited\x1b[0m⚠️""")
 
 
+def open_notebook(token):
+    os.environ.setdefault("IPADDRESS", "")  # the server sees it
+    init_env(**{"pass": token})
+
+
 def init_env(packages=None, link=None, plt_style="default", **kwargs):
     """Initialize the environment of the user
 
@@ -147,6 +152,8 @@ def init_env(packages=None, link=None, plt_style="default", **kwargs):
     if "database" in kwargs or kwargs.get("pass"):
         try:
             cfg = firebase.init_database(kwargs)
+            if session := gateka.Session.current:
+                packages, link = packages or session.sheet.get("packages"), link or session.sheet.get("link")
             info = init_prems(cfg)
             info = f'<pre><font color="#212121">{info}</font></pre>'
         except gateka.Refused as refused:

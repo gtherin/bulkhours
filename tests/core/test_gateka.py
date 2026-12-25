@@ -34,7 +34,7 @@ def start(monkeypatch, tmp_path):
     def go(*answers, first=None, **sheet):
         web = Web(first or {**SHEET, **sheet}, *answers)
         monkeypatch.setattr(gateka.urllib.request, "urlopen", web)
-        return web, firebase.init_database({"pass": "a1.x", "database": "old", "language": "en"})
+        return web, firebase.init_database({"pass": "bk_x", "database": "old", "language": "en"})
     yield go
     gateka.Session.current = None
 
@@ -97,7 +97,7 @@ def test_a_refused_pass_never_falls_back(start):
 
 def test_the_pass_is_not_kept_in_the_config(start):
     _, cfg = start()
-    assert "pass" not in cfg and "a1.x" not in open(tools.safe()).read()
+    assert "pass" not in cfg and "bk_x" not in open(tools.safe()).read()
 
 
 ROOMS = {"toy": ["zoe@x.org"], "new": ["bob@x.org"]}
@@ -136,3 +136,32 @@ def test_without_a_pass_the_old_way_is_used(monkeypatch):
     gateka.Session.current = "left over"
     monkeypatch.setattr("bulkhours.core.installer.get_tokens", lambda *a, **k: {})
     assert firebase.init_database({"database": "x::y"}) is None and gateka.Session.current is None
+
+
+def opened(monkeypatch, tmp_path, answer):
+    import bulkhours
+    from bulkhours.core import installer, logins
+
+    asked = []
+    monkeypatch.setattr(tools, "safe", lambda ext=False: str(tmp_path / "safe"))
+    monkeypatch.setattr(gateka.urllib.request, "urlopen", Web(answer))
+    monkeypatch.setattr(installer, "install_dependencies", lambda packages, *_: asked.append(packages))
+    monkeypatch.setattr(logins.contexts, "generate_empty_context", lambda _: None)
+    for name in ("BULK_PACKAGES_STATUS", "IPADDRESS", "BULK_ROOT_DIR", "BULK_GLOBAL_STATUS"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    assert bulkhours.open("bk_x") is None
+    return asked
+
+
+def test_a_notebook_opens_with_its_token_alone(monkeypatch, tmp_path):
+    assert opened(monkeypatch, tmp_path, {**SHEET, "packages": "numpy", "link": "https://x"}) == ["numpy"]
+    assert gateka.Session.current.sheet["email"] == "bob@x.org" and tools.get_config()["notebook_id"] == "71Kernel"
+    gateka.Session.current = None
+
+
+@pytest.mark.parametrize("reason, said", [("cancelled", "coupé"), ("expired", "terminée"), ("pass", "plus valable")])
+def test_a_closed_token_says_why(monkeypatch, tmp_path, capsys, reason, said):
+    opened(monkeypatch, tmp_path, (403, reason))
+    assert said in capsys.readouterr().out
+    gateka.Session.current = None
