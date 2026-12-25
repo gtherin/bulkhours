@@ -61,7 +61,7 @@ def test_a_teacher_is_an_admin_with_the_classroom(start):
 
 def test_a_retry_keeps_the_same_request(start, capsys):
     web, _ = start({"answer": None, "correction": None}, {"answer": None, "correction": None}, OSError(), 502, {"update_time": "t"})
-    firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1", main_execution="1", atype="bkcode")
+    assert firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1", main_execution="1", atype="bkcode") is not False
     posts = [body for method, _, body in web.asked if method == "POST"]
     assert len(posts) == 3 and len({body["request"] for body in posts}) == 1 and posts[0]["fields"]["answer"] == "1"
     assert "submited" in capsys.readouterr().out
@@ -71,7 +71,7 @@ def test_a_retry_keeps_the_same_request(start, capsys):
                                           (413, "does not answer")])
 def test_a_refusal_is_said_and_nothing_else(start, capsys, answer, said):
     start({"answer": None, "correction": None}, {"answer": None, "correction": None}, answer)
-    firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1")
+    assert firebase.send_answer_to_corrector(cell(), user="bob@x.org", answer="1") is False
     out = capsys.readouterr().out
     assert said in out and "submited" not in out
 

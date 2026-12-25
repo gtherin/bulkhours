@@ -52,6 +52,7 @@ def told(function):
             return function(cinfo, *args, **kwargs)
         except Refused as refused:
             print(f"⚠️\x1b[31m\x1b[1m{refused.message(getattr(cinfo, 'language', None) or 'fr')}\x1b[m")
+            return False
     return run
 
 

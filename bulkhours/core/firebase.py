@@ -341,7 +341,7 @@ def send_answer_to_corrector(
             print(
                 "⚠️\x1b[31m\x1b[1mThe answers can not be submitted anymore for this notebook.\x1b[m"
             )
-        return
+        return False
 
     if "force" not in kwargs or not kwargs["force"]:  # cinfo.restricted:
         corr = get_solution_from_corrector(
@@ -356,7 +356,7 @@ def send_answer_to_corrector(
                 print(
                     f"\x1b[31m\x1b[1mThe answer can not be submitted. Solution for '{question_alias}' has already been published.\x1b[m"
                 )
-            return
+            return False
 
     uptime = get_paris_time()
 

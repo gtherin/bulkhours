@@ -98,7 +98,7 @@ class WidgetBase:
             with output:
                 output.clear_output()
                 tools.html(f"Nothing to send 🙈🙉🙊", display=True, style="body")
-            return
+            return False
 
         local_data = CellParser.crunch_data(
             cinfo=self.cinfo, user=user, data=self.cell_source, output=output

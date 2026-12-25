@@ -1,5 +1,6 @@
 import IPython
 import ipywidgets
+import sys
 import time
 import multiprocessing
 import numpy as np
@@ -16,7 +17,7 @@ all_labels = {
     "submit_o_en": "Send answer to corrector",
     "submit_o_fr": "Envoyer au correcteur",
     "submit_f_en": "Answer sent to corrector",
-    "submit_f_fr": "Correction envoyée",
+    "submit_f_fr": "Réponse envoyée",
     # "submit_d_en": """📤Envoi de la réponse (contenu de la cellule actuelle) sur le serveur de correction.\n💡La réponse pourra être utilisée pour evaluation""",
     "submit_d_fr": """📤Envoi de la réponse (contenu de la cellule actuelle) au correcteur.\n💡La réponse pourra être utilisée pour évaluation
 """,
@@ -206,6 +207,11 @@ def get_buttons_list(label=None, **kwargs):
     return {b.l: b for b in get_all_buttons(label, **kwargs)}
 
 
+def run_action(action, *args, **kwargs):
+    if action(*args, **kwargs) is False:
+        sys.exit(1)
+
+
 def update_button(b, button, output, widget, funct, kwargs=None):
     from . import colors
 
@@ -236,7 +242,7 @@ def update_button(b, button, output, widget, funct, kwargs=None):
             warnings.filterwarnings(action='ignore', category=RuntimeWarning, message='os.fork')
 
             p1 = multiprocessing.Process(
-                target=funct, args=[widget, output], kwargs=kwargs
+                target=run_action, args=[funct, widget, output], kwargs=kwargs
             )
             p1.start()
             fun, sleep = ["🙈", "🙉", "🙊"], 0.3
@@ -254,7 +260,10 @@ def update_button(b, button, output, widget, funct, kwargs=None):
                 time.sleep(sleep * np.abs((np.random.normal() + 1)))
                 ii += 1
 
-            button.is_on = button.wait(button.is_on, b)
+            if p1.exitcode:
+                button.is_on = button.wait(button.is_on, b, style="error", sleep=4)
+            else:
+                button.is_on = button.wait(button.is_on, b)
 
         button.update_style(b, style="o" if button.is_on else "f")
 
