@@ -9,6 +9,7 @@ const settings: Record<string, unknown> = {};
 const updates: [string, unknown, boolean][] = [];
 let quickPick: (items: any[]) => any = () => undefined;
 const offered: any[][] = [];
+let typing = "";
 class EventEmitter { event = () => ({ dispose() {} }); fire() {} }
 class ThemeColor { id: string; constructor(id: string) { this.id = id; } }
 const bars: any[] = [];
@@ -25,6 +26,12 @@ mock.module("vscode", {
       registerCustomEditorProvider: (id: string) => { registered.editors.push(id); return disposable; },
       showInformationMessage: async (m: string) => { info.push(m); },
       showQuickPick: async (items: any[]) => { offered.push(items); return quickPick(items); },
+      createQuickPick: () => {
+        let change = (_: string) => {}, accept = () => {}, hide = () => {};
+        const box: any = { items: [], selectedItems: [], onDidChangeValue: (f: any) => { change = f; }, onDidAccept: (f: any) => { accept = f; }, onDidHide: (f: any) => { hide = f; }, hide: () => hide(), dispose() {},
+          show: async () => { if (typing) { change(typing); await new Promise((r) => setTimeout(r, 200)); } offered.push(box.items); const got = await quickPick(box.items); if (got) { box.selectedItems = [got]; accept(); } else hide(); } };
+        return box;
+      },
     },
     env: { language: "en" },
     commands: { registerCommand: (id: string) => { registered.commands.push(id); return disposable; },
@@ -111,4 +118,19 @@ test("+ offers a new chat, one's own with who is in them, and those shared with 
   quickPick = (items) => items[8]; await chats(full);
   quickPick = () => undefined; await chats(full);
   assert.deepEqual(done, ["new", "new", "/m", "/a", "/t", "Ports?"]);
+});
+
+test("what is typed in the list is looked for in what was said, and opens its chat there", async () => {
+  const opened: any[] = [], asked: string[] = [], hit = { file: "/m", title: "Ports", at: 3, kind: "agent", text: "x", excerpt: "…run $(whoami) in the ports", when: 0 };
+  const view: any = { newChat() {}, open: async (...a: any[]) => { opened.push(a); }, openShared() {}, jupyter: () => [], search: (q: string) => { asked.push(q); return { found: [hit, { ...hit, kind: "user", by: "wissal" }, { ...hit, kind: "user" }], more: 4 }; },
+    chats: () => ({ mine: [{ file: "/m", title: "Ports", cwd: "/p", updated: 0, questions: 2, model: "fast", people: "", open: false }], theirs: [] }) };
+  typing = "ports"; quickPick = (items) => items[4];
+  await chats(view);
+  typing = "";
+  const items = offered.at(-1)!;
+  assert.deepEqual(asked, ["ports"]);
+  assert.deepEqual([items[3].label, items[3].alwaysShow], ["Said in your chats: the 3 most recent", true]);
+  assert.equal(items[4].label, "$(comment-discussion) …run $\u200b(whoami) in the ports", "a message's text draws no icon");
+  assert.deepEqual(items.slice(4).map((i: any) => i.detail.split(" · ").slice(0, 2)), [["Ports", "the assistant"], ["Ports", "wissal"], ["Ports", "you"]]);
+  assert.deepEqual(opened, [["/m", { said: hit, typed: "ports" }]]);
 });

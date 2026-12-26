@@ -322,3 +322,7 @@ select.pill { max-width: 70%; }
 #choices button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--vscode-foreground); font: inherit; font-size: .92em; text-align: left; cursor: pointer; }
 #choices button:hover, #choices button:focus-visible { background: var(--surface); }
 #choices button[aria-selected="true"] { background: var(--tint); font-weight: 600; }
+
+/* a message found by search */
+.found { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 4px; border-radius: var(--radius); }
+::highlight(found) { background: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 170, 0, .4)); }

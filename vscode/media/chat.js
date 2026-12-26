@@ -99,7 +99,7 @@
       let head = "";
       if (e.kind === "user") { ask = e; head = asker(e, s); }
       else if (ask && ask.model && e.kind !== "notice") { const by = label(ask.model, s); head = `<div class="head">${mark(by)}<span class="name">${esc(by)}</span>${clock(ask.done)}</div>`; ask = undefined; }
-      return head + folded(entry(e, s.busy && i === list.length - 1), `${s.tab}/${part}${i}`).replace(/^<(\w+) class="/, (m) => (enter(i) ? `${m}enter ` : m));
+      return head + folded(entry(e, s.busy && i === list.length - 1), `${s.tab}/${part}${i}`).replace(/^<(\w+) class="/, (m, tag) => `<${tag}${part ? "" : ` data-e="${i}"`} class="${enter(i) ? "enter " : ""}`);
     }).join("");
   }
   // Thinking, in short: its last lines while it goes on, then its first one.
@@ -298,6 +298,7 @@
 
   // -- the conversation --------------------------------------------------------
   let shown = 0;          // entries already drawn: only new ones fade in
+  let foundIn = 0;        // how long the chat was when a message was found
   let shownTab = 0;       // another tab shown: its entries do not fade in
 
   // This chat's row: where it works (and what its assistant may do, when not
@@ -430,6 +431,8 @@
     lastState = s;
     drawActivity();
     drawAsks(s.asks || []);
+    if (s.transcript.length !== foundIn) { foundIn = s.transcript.length; if (!switched) found = undefined; }
+    showFound(false);
     if (atBottom || (s.asks || []).length || switched) log.scrollTop = log.scrollHeight;
     showDown();
     busy = s.busy;
@@ -462,6 +465,29 @@
   // state, drawn again after every render - a prompt that vanished left the
   // agent waiting forever (owner, 2026-11-10: "why is that freeze?" -
   // Claude Code asking to run `ls`).
+  // A message found by search: brought into view, its words marked for as long
+  // as this chat is shown and nothing more is asked in it.
+  let found;
+  function showFound(go) {
+    globalThis.CSS?.highlights?.delete("found");
+    if (found && found.tab !== lastState?.tab) found = undefined;
+    const el = found && log.querySelector(`[data-e="${found.at}"]`);
+    if (!el) return;
+    el.classList.add("found");
+    const ranges = [], plain = (t) => t.replace(/[^\x00-\x7f]/g, (c) => c.normalize("NFD")[0].toLowerCase()[0]).toLowerCase();
+    const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (nodes.nextNode()) {
+      const text = plain(nodes.currentNode.data);
+      for (const w of found.words) for (let i = text.indexOf(w); i >= 0; i = text.indexOf(w, i + w.length)) { const r = new Range(); r.setStart(nodes.currentNode, i); r.setEnd(nodes.currentNode, i + w.length); ranges.push(r); }
+    }
+    if (globalThis.CSS?.highlights && ranges.length) CSS.highlights.set("found", new Highlight(...ranges));
+    if (!go) return;
+    // At its first word when the message is longer than the panel.
+    const top = (ranges[0] || el).getBoundingClientRect().top - log.getBoundingClientRect().top;
+    log.scrollTop += top - log.clientHeight / 3;
+    showDown();
+  }
+
   function drawAsks(asks) {
     for (const p of asks) {
       const box = document.createElement("div");
@@ -527,6 +553,7 @@
   window.addEventListener("message", (ev) => {
     if (ev.data.type === "state") render(ev.data);
     // From the editor (Ask MaQI): a file or selection, added to what is typed.
+    if (ev.data.type === "find") { found = ev.data; showFound(true); return; }
     if (ev.data.type === "insert") {
       if (!input.value.split("\n").includes(ev.data.text)) input.value = (input.value && !/\s$/.test(input.value) ? input.value + "\n" : input.value) + ev.data.text;
       grow();

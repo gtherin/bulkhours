@@ -1,6 +1,7 @@
 // The chat panel: conversations as tabs (src/vscode/tab.ts), each with its
 // own agent session; the shown one is drawn, permission requests included.
 import * as vscode from "vscode";
+import { saidIn, search, wordsOf, type Said, type Searched } from "../core/chatSearch.ts";
 import { parseAgents, type AgentSpec } from "../core/agents.ts";
 import { chooseAgent, chooseModel } from "../core/choices.ts";
 import type { CellAct, CellAnswer, Notebooks } from "../core/notebooks.ts";
@@ -242,10 +243,25 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     const { shares } = this.sharedNow(true), theirs = shares.filter((s) => !s.mine);
     const joined = new Set(theirs.map((s) => this.store.joined(s.file)));
     return {
-      mine: this.conversations().filter((c) => !joined.has(c.file)).map((c) => ({ ...c, answering: Boolean(keeperOf(join(this.stateDir, "kept"), c.file)) && !answeredIn(c.file), open: this.tabs.some((x) => x.conversation?.file === c.file),
+      mine: (this.listed = this.conversations()).filter((c) => !joined.has(c.file)).map((c) => ({ ...c, answering: Boolean(keeperOf(join(this.stateDir, "kept"), c.file)) && !answeredIn(c.file), open: this.tabs.some((x) => x.conversation?.file === c.file),
         people: shares.filter((s) => s.mine && s.source === realPlace(c.file)).map((s) => this.namesOf(s.people, s.writers)).join(", ") })),
       theirs: theirs.map((s) => ({ name: s.name, owner: s.owner, file: s.file, writes: mayWrite(s, this.me.username) })),
     };
+  }
+
+  // What was said in them, by the words typed: in the chats as listed when the
+  // list opened. A record is read again only once it has changed.
+  private listed: Summary[] | undefined;
+  private readonly read = new Map<string, Searched & { size: number }>();
+  search(typed: string): ReturnType<typeof search> {
+    if (!wordsOf(typed).length) return { found: [], more: 0 };
+    return search((this.listed ?? this.conversations()).map((c) => {
+      const size = statSync(c.file).size, had = this.read.get(c.file);
+      if (had?.updated === c.updated && had.size === size && had.title === c.title) return had;
+      const now = { file: c.file, title: c.title, updated: c.updated, size, said: saidIn(this.store.read(c.file)?.transcript ?? []) };
+      this.read.set(c.file, now);
+      return now;
+    }), typed);
   }
 
   // What this person asked in JupyterLab before this chat was there, on a
@@ -741,15 +757,27 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   }
 
   // From the history: its tab if it is open, else a tab of its own.
-  async open(file: string): Promise<void> {
+  // `at`: the message to show, one found by search.
+  async open(file: string, at?: { said: Said; typed: string }): Promise<void> {
     const open = this.tabs.find((t) => t.conversation?.file === file);
-    if (open) return this.show(open);
+    if (open) { this.show(open); return this.showSaid(open, at); }
     const o = this.store.read(file);
     if (!o) return;
     const tab = this.active.empty && !this.active.busy ? this.active : this.addTab();
     tab.take(o);
     this.show(tab);
     this.rejoin(tab);
+    await this.showSaid(tab, at);
+  }
+
+  // An open chat holds notices its record has not: the message is known by
+  // its text, the nearest to its place in the record.
+  private async showSaid(tab: Tab, at?: { said: Said; typed: string }): Promise<void> {
+    if (!at) return;
+    const same = tab.transcript.flatMap((e, i) => (e.kind === at.said.kind && e.text.normalize("NFC") === at.said.text ? [i] : []));
+    const i = same.sort((a, b) => Math.abs(a - at.said.at) - Math.abs(b - at.said.at))[0];
+    await this.render();
+    if (i !== undefined && tab === this.active) await this.view?.webview.postMessage({ type: "find", tab: tab.id, at: i, words: wordsOf(at.typed) });
   }
 
   async rename(title: string, tab = this.active): Promise<void> {

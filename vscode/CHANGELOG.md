@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.0 — 2026-12-24
+
+- The list of chats (+, All chats) also searches what was said: your questions and the answers in all your chats, archived ones included. Every word must be in the same message, "in quotes" as written; case and accents do not count. A message picked opens its chat there, its words marked.
+- Not searched: the thinking, what commands printed, chats still in JupyterLab's old format, and colleagues' chats you only read.
+
 ## 1.11.0 — 2026-12-24
 
 - "Show me each edit first" (the folder's button): the question shows the lines that would change, on the file as it is now, before anything is written. Apply, apply all in this answer, or refuse; in VS Code the file's name opens the whole change side by side. Questions about files outside the folder show it too, and those about notebook cells show the cell before and after.

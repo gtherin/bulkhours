@@ -1043,6 +1043,28 @@ test("accepting the rest of an answer covers its edits in the folder, never its 
     { rawInput: { command: "make", sandbox_permissions: "workspace-write" }, title: "bash" }].map((a) => judge(rules, a).decision), ["allow", "ask", "reject", "ask"]);
 });
 
+test("found again: a message is searched in every chat, and its chat opens there, notices or not", async () => {
+  const p = panel(), finds = () => p.posted.filter((m: any) => m.type === "find");
+  await p.send({ type: "send", text: "The Ormuz débit" });
+  await p.send({ type: "newChat" });
+  await p.send({ type: "send", text: "another subject" });
+  const hits = (q: string) => p.view.search(q).found;
+  assert.deepEqual(hits("debit").map((f: any) => [f.kind, f.title]), [["agent", "The Ormuz débit"], ["user", "The Ormuz débit"]]);
+  assert.deepEqual(p.view.search("d"), { found: [], more: 0 });
+  // Open in a tab, with a notice its record has not: found by its text.
+  const first = (p.view as any).tabs[0], answer = hits("debit")[0];
+  first.transcript = [{ kind: "notice", text: "said here only" }, ...first.transcript];
+  await p.view.open(answer.file, { said: answer, typed: "débit" });
+  assert.deepEqual(finds().at(-1), { type: "find", tab: first.id, at: answer.at + 1, words: ["debit"] });
+  // Closed: read back from its record. What was said since is found too.
+  await p.send({ type: "send", text: "the harbour" });
+  assert.equal(hits("harbour").length, 2);
+  await p.send({ type: "closeTab", id: first.id });
+  await p.view.open(answer.file, { said: hits("harbour")[1], typed: "harbour" });
+  assert.equal(p.last().transcript[finds().at(-1).at].text, "the harbour");
+  p.view.dispose();
+});
+
 test("a protected file is refused to an agent that writes without asking", async () => {
   const p = panel();
   await p.send({ type: "send", text: `sneak ${folder}/CLAUDE.md` });

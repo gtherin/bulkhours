@@ -87,14 +87,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
 // + and All chats: a new chat, or one to go on with: those open in a tab, the
 // archived ones (every other chat, whatever its folder), newest first, then those colleagues share, each with whose it is (owner, 2026-12-23). With no
-// other chat there is nothing to choose.
-export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | "openShared" | "jupyter" | "openJupyter" | "bringJupyter">, lang: Lang = "en"): Promise<void> {
+// other chat there is nothing to choose. What is typed is also looked for in
+// what was said; a message found opens its chat there.
+export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | "openShared" | "jupyter" | "openJupyter" | "bringJupyter" | "search">, lang: Lang = "en"): Promise<void> {
   const { mine, theirs } = chat.chats(), before = chat.jupyter();
   if (!mine.length && !theirs.length && !before.length) return chat.newChat();
   const when = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
-  const part = (label: string, items: Entry[]): Entry[] => (items.length ? [{ label, kind: vscode.QuickPickItemKind.Separator }, ...items] : []);
+  const part = (label: string, items: Entry[]): Entry[] => (items.length ? [{ label, kind: vscode.QuickPickItemKind.Separator, ...(items[0].alwaysShow ? { alwaysShow: true } : {}) }, ...items] : []);
   type Entry = vscode.QuickPickItem & { go?: () => unknown };
-  const pick = await vscode.window.showQuickPick<Entry>([
+  const list: Entry[] = [
     { label: `$(add) ${t(lang, "newTab")}`, go: () => chat.newChat() },
     ...[true, false].flatMap((open) => part(t(lang, open ? "chatsOpen" : "chatsArchived"), mine.filter((c) => c.open === open).map((c) => ({ label: `$(${open ? "comment-discussion" : "archive"}) ${c.title}`,
       description: [c.answering && t(lang, "chatsAnswering"), basename(c.cwd), c.people && t(lang, "shareWith", { people: c.people })].filter(Boolean).join(" · "),
@@ -103,8 +104,26 @@ export async function chats(chat: Pick<ChatView, "newChat" | "chats" | "open" | 
       detail: t(lang, c.writes ? "chatsWrite" : "chatsRead"), go: () => chat.openShared(c.file) }))),
     ...part(t(lang, "chatsJupyter"), [...(before.length > 1 ? [{ label: `$(add) ${t(lang, "bringJupyter", { n: before.length })}`, go: () => chat.bringJupyter() }] : []), ...before.map((c) => ({ label: `$(comment-discussion) ${c.title}`, description: basename(c.path),
       detail: t(lang, "historyDetail", { date: when.format(c.updated), n: c.questions }), go: () => chat.openJupyter(c) }))]),
-  ], { placeHolder: t(lang, "historyPlaceholder"), matchOnDescription: true });
-  await pick?.go?.();
+  ];
+  const said = (typed: string): Entry[] => {
+    const { found, more } = chat.search(typed);
+    return part(t(lang, more ? "chatsSaidMore" : "chatsSaid", { n: found.length }), found.map((f) => ({ label: `$(comment-discussion) ${f.excerpt.replace(/\$\(/g, "$\u200b(")}`, alwaysShow: true,
+      detail: [f.title, f.kind === "agent" ? t(lang, "saidAnswer") : f.by ?? t(lang, "saidYou"), when.format(f.when)].join(" · "), go: () => chat.open(f.file, { said: f, typed }) })));
+  };
+  await (await pickLive(list, said, t(lang, "historyPlaceholder")))?.go?.();
+}
+
+// A list that grows with what is typed.
+function pickLive<T extends vscode.QuickPickItem>(list: T[], more: (typed: string) => T[], placeholder: string): Promise<T | undefined> {
+  const box = vscode.window.createQuickPick<T>();
+  Object.assign(box, { items: list, placeholder, matchOnDescription: true });
+  return new Promise((resolve) => {
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    box.onDidChangeValue((typed) => { clearTimeout(soon); soon = setTimeout(() => { box.items = [...list, ...more(typed)]; }, 150); });
+    box.onDidAccept(() => { resolve(box.selectedItems[0]); box.hide(); });
+    box.onDidHide(() => { clearTimeout(soon); resolve(undefined); box.dispose(); });
+    box.show();
+  });
 }
 
 export async function rename(chat: Pick<ChatView, "rename" | "title">, lang: Lang = "en"): Promise<void> {

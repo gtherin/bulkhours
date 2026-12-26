@@ -71,22 +71,23 @@
   const main = (text, go) => { const b = make("button", "main", text); b.type = "button"; b.addEventListener("click", go); return b; };
   const plain = (text, go) => { const b = make("button", "plain", text); b.type = "button"; b.addEventListener("click", go); return b; };
 
+  let grows;
   function pick(m) {
-    const { box, done } = over(m.ask, "pick", m.title || m.placeHolder), find = make("input"), list = make("div", "list");
+    const { box, done } = over(m.ask, "pick", m.title || m.placeHolder), find = make("input"), list = make("div", "list"), none = make("div", "part", W.nothing);
     if (m.title) box.append(make("div", "heading", m.title));
     find.placeholder = m.placeHolder || ""; find.setAttribute("aria-label", m.placeHolder || m.title || "");
     list.setAttribute("role", "listbox");
     const chosen = new Set(m.items.flatMap((x, i) => (x.picked ? [i] : [])));
-    let at = -1;
-    const rows = m.items.map((x, i) => {
+    let at = -1, rows = [];
+    const drawn = (items) => items.map((x, i) => {
       if (x.part) return { x, el: make("div", "part", x.label) };
       const el = make("div", "item"), first = labelled(make("div", "first"), x.label);
       el.setAttribute("role", "option");
       if (m.many) { const c = make("input"); c.type = "checkbox"; c.tabIndex = -1; c.checked = chosen.has(i); el.append(c); }
       if (x.description) first.append(make("span", "about", x.description));
       const text = make("div", "text"); text.append(first); if (x.detail) text.append(make("div", "detail", x.detail)); el.append(text);
-      el.addEventListener("click", (ev) => { ev.preventDefault(); choose(i); });
-      return { x, el, i };
+      el.addEventListener("click", (ev) => { ev.preventDefault(); choose(x.id ?? i); });
+      return { x, el, i: x.id ?? i };
     });
     const choose = (i) => {
       if (!m.many) return done(i);
@@ -98,17 +99,21 @@
     const mark = (n) => { const o = open(); at = o.length ? (n + o.length) % o.length : -1; rows.forEach((r) => r.el.classList.remove("on")); o[at]?.el.classList.add("on"); o[at]?.el.scrollIntoView({ block: "nearest" }); };
     const filter = () => {
       const q = find.value.toLowerCase();
-      rows.forEach((r) => { r.el.hidden = r.x.part ? Boolean(q) : ![r.x.label, r.x.description, r.x.detail].join(" ").toLowerCase().includes(q); });
+      rows.forEach((r) => { r.el.hidden = r.x.always ? false : r.x.part ? Boolean(q) : ![r.x.label, r.x.description, r.x.detail].join(" ").toLowerCase().includes(q); });
+      none.hidden = open().length > 0;
       mark(0);
     };
     const confirm = () => (m.many ? done([...chosen]) : at >= 0 && done(open()[at].i));
-    find.addEventListener("input", filter);
+    find.addEventListener("input", () => { filter(); if (m.live) send({ lab: "typed", live: m.live, value: find.value }); });
+    // A list that grows with what is typed (createQuickPick).
+    const fill = (items) => { rows = drawn(items); list.replaceChildren(...rows.map((r) => r.el), none); filter(); };
+    if (m.live) grows = { live: m.live, fill };
     find.addEventListener("keydown", (ev) => {
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); mark(at + (ev.key === "ArrowDown" ? 1 : -1)); }
       if (ev.key === "Enter") { ev.preventDefault(); confirm(); }
       if (ev.key === " " && m.many && !find.value) { ev.preventDefault(); if (at >= 0) choose(open()[at].i); }
     });
-    list.append(...rows.map((r) => r.el)); box.append(find, list);
+    box.append(find, list); fill(m.items);
     if (m.many) { const foot = make("div", "foot"); foot.append(plain(W.cancel, () => done(undefined)), main(W.ok, confirm)); box.append(foot); }
     mark(0); find.focus();
   }
@@ -151,7 +156,7 @@
   }
   const safe = (url) => { try { return ["http:", "https:"].includes(new URL(url).protocol); } catch { return false; } };
 
-  const ASKS = { pick, input, confirm, said, text: read, diff: read, reload: () => lab.postMessage({ maqi: "reload" }, window.origin), title: (m) => { title.textContent = title.title = m.title || ""; lab.postMessage({ maqi: "title", title: title.title }, window.origin); },
+  const ASKS = { pick, items: (m) => { if (grows?.live === m.live) grows.fill(m.items); }, input, confirm, said, text: read, diff: read, reload: () => lab.postMessage({ maqi: "reload" }, window.origin), title: (m) => { title.textContent = title.title = m.title || ""; lab.postMessage({ maqi: "title", title: title.title }, window.origin); },
     link: (m) => { if (safe(m.url)) window.open(m.url, "_blank", "noopener"); } };
   function heard(m) {
     if (!m.lab) return void window.dispatchEvent(new MessageEvent("message", { data: m, origin: window.origin }));

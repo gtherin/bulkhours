@@ -15,7 +15,7 @@ import { stateRoot } from "../core/conversationStore.ts";
 import { ChatView } from "../vscode/chatView.ts";
 import { chats, openLink, pickAgent, rename } from "../vscode/extension.ts";
 import { PlatformKeys } from "../vscode/platformKeys.ts";
-import { commands, env, fromPage, host, memento, pageClosed, Uri } from "./vscode.ts";
+import { commands, env, fromPage, host, memento, pageClosed, typed, Uri } from "./vscode.ts";
 
 declare const __SCHOOL__: unknown;
 type In = { from: string; msg?: any } | { opened: string } | { closed: string } | { get: number; path: string }
@@ -78,7 +78,7 @@ const view = {
 // The panel's page, with JupyterLab's colours, its way back and a header.
 function forLab(html: string): string {
   const nonce = html.match(/'nonce-([^']+)'/)?.[1] ?? "";
-  const words = { newTab: t(lang, "newTab"), expand: lang === "fr" ? "Ouvrir en grand" : "Open in the main area", dock: lang === "fr" ? "Remettre dans le panneau" : "Back to the side panel", ok: "OK", cancel: lang === "fr" ? "Annuler" : "Cancel", noChange: MESSAGES[lang].noChange,
+  const words = { newTab: t(lang, "newTab"), nothing: lang === "fr" ? "Rien de tel" : "Nothing found", expand: lang === "fr" ? "Ouvrir en grand" : "Open in the main area", dock: lang === "fr" ? "Remettre dans le panneau" : "Back to the side panel", ok: "OK", cancel: lang === "fr" ? "Annuler" : "Cancel", noChange: MESSAGES[lang].noChange,
     menu: [["history", lang === "fr" ? "Tous les chats" : "All chats"], ["rename", lang === "fr" ? "Renommer le chat" : "Rename chat"],
       ["links", lang === "fr" ? `Liens ${school.title}` : `${school.title} links`], ["restart", lang === "fr" ? "Redémarrer l'assistant" : "Restart the assistant"]],
     version: `${school.title} ${manifest.version}`, lost: lang === "fr" ? "Connexion perdue, nouvel essai…" : "Connection lost, trying again…" };
@@ -136,6 +136,7 @@ function heard(m: In): unknown {
       host.unsaved = Array.isArray(said.unsaved) ? said.unsaved.map(full).filter(Boolean) : [];
       return;
     }
+    case "typed": return typeof said.value === "string" ? typed(said.live, said.value.slice(0, 500)) : undefined;
     case "fromPage": return fromPage(said.id, said.message);
     case "pageClosed": return pageClosed(said.id);
   }

@@ -98,7 +98,11 @@ export const workspace = {
   },
 };
 
-type Item = { label: string; description?: string; detail?: string; kind?: number; picked?: boolean };
+type Item = { label: string; description?: string; detail?: string; kind?: number; picked?: boolean; alwaysShow?: boolean };
+const toldItem = (i: Item) => ({ label: i.label, description: i.description, detail: i.detail, part: i.kind === QuickPickItemKind.Separator, picked: i.picked, always: i.alwaysShow });
+let lists = 0;
+const live = new Map<number, (typed: string) => void>();
+export function typed(list: number, value: string): void { live.get(list)?.(value); }
 type Ask = { title?: string; placeHolder?: string; canPickMany?: boolean; prompt?: string; value?: string; password?: boolean };
 const say = (level: string) => async (text: string, first?: { modal?: boolean; detail?: string } | string, ...rest: string[]): Promise<string | undefined> => {
   const o = typeof first === "object" ? first : {}, choices = typeof first === "string" ? [first, ...rest] : rest;
@@ -117,9 +121,32 @@ export function pageClosed(id: number): void { shown.get(id)?.closed.fire(); sho
 export const window = {
   get activeTextEditor() { return host.front ? { document: { uri: Uri.file(host.front) } } : undefined; },
   get tabGroups() { return { activeTabGroup: { activeTab: host.front ? { input: { uri: Uri.file(host.front) } } : undefined } }; },
+  // A list whose items follow what is typed: each keeps its number, so an
+  // answer names the one that was clicked, whatever was sent since.
+  createQuickPick: () => {
+    const n = ++lists, all: Item[] = [], changed = new EventEmitter<string>(), accepted = new EventEmitter<void>(), hidden = new EventEmitter<void>();
+    let now: Item[] = [], shown = false;
+    const told = () => now.map((i) => ({ ...toldItem(i), id: all.push(i) - 1 }));
+    const box = {
+      placeholder: "", value: "", matchOnDescription: true, selectedItems: [] as Item[],
+      get items() { return now; }, set items(v: Item[]) { now = v; if (shown) host.page.tell({ lab: "items", live: n, items: told() }); },
+      onDidChangeValue: changed.event, onDidAccept: accepted.event, onDidHide: hidden.event,
+      show() {
+        shown = true;
+        live.set(n, (v) => { box.value = v; changed.fire(v); });
+        void host.page.ask({ lab: "pick", placeHolder: box.placeholder, live: n, items: told() }).then((got) => {
+          shown = false;
+          if (typeof got === "number" && all[got]) { box.selectedItems = [all[got]]; accepted.fire(); }
+          hidden.fire();
+        });
+      },
+      hide() {}, dispose() { live.delete(n); },
+    };
+    return box;
+  },
   showQuickPick: async (items: Item[], o: Ask = {}) => {
     const got = await host.page.ask({ lab: "pick", title: o.title, placeHolder: o.placeHolder, many: Boolean(o.canPickMany),
-      items: items.map((i) => ({ label: i.label, description: i.description, detail: i.detail, part: i.kind === QuickPickItemKind.Separator, picked: i.picked })) });
+      items: items.map(toldItem) });
     if (o.canPickMany) return Array.isArray(got) ? got.map((i) => items[i]).filter(Boolean) : undefined;
     return typeof got === "number" ? items[got] : undefined;
   },

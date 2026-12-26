@@ -50,3 +50,14 @@ test("a chat from JupyterLab is offered and opened; answers count only from the 
   say({ from: "a", msg: { lab: "command", id: "signOut" } }); say({ from: "a", msg: "rubbish" });
   assert.equal((await get(31, "")).status, 200, "still there");
 });
+
+test("the list follows what is typed there, and a message found opens its chat at it", async () => {
+  const from = heard.length, after = (is: (m: any) => boolean) => wait((m) => heard.indexOf(m) >= from && is(m));
+  say({ from: "a", msg: { lab: "command", id: "history" } });
+  const ask = (await after((m) => m.msg?.lab === "pick")).msg;
+  say({ from: "a", msg: { lab: "typed", live: ask.live, value: "PORTS" } });
+  const items = (await after((m) => m.msg?.lab === "items")).msg.items, hit = items.find((x: any) => x.always && !x.part);
+  assert.match(hit.label, /Which ports\?/);
+  say({ from: "a", msg: { lab: "answer", ask: ask.ask, value: hit.id } });
+  assert.deepEqual((await after((m) => m.msg?.type === "find")).msg.words, ["ports"]);
+});
