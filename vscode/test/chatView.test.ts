@@ -782,6 +782,32 @@ test("the open tabs come back after a window reload, each agent started only at 
   after.view.dispose();
 });
 
+test("on a platform the open chats are kept with the account: another browser, two windows, a list used first", async () => {
+  const state = mkdtempSync(join(tmpdir(), "bh-gstate-"));
+  const at = () => { const p = panel(true, "en", "MaQI", { state, workspace: new Map() }); (p.view as any).school.connection = {}; return p; };
+  const titles = (p: any) => p.last().tabs.map((x: any) => x.title);
+  const a = at(); await a.send({ type: "ready" });
+  await a.send({ type: "send", text: "hormuz" });
+  a.view.newChat(); await a.send({ type: "send", text: "hackathon" });
+  // Another browser, with no memory of its own.
+  const b = at(); await b.send({ type: "ready" });
+  assert.deepEqual(titles(b), ["hormuz", "hackathon"]);
+  assert.equal(b.last().transcript[0].text, "hackathon", "the one shown last");
+  // Both open: a chat begun in one is not lost when the other saves.
+  b.view.newChat(); await b.send({ type: "send", text: "third" });
+  await a.send({ type: "tab", id: a.last().tabs[0].id });
+  // The list of chats used before the panel is ready.
+  const c = at(), third = c.view.chats().mine.find((x: any) => x.title === "third")!;
+  await c.view.open(third.file); await c.send({ type: "ready" });
+  assert.deepEqual(titles(c), ["hormuz", "hackathon", "third"]);
+  // Closed by the person: gone from the next window, the others stay.
+  await c.send({ type: "closeTab", id: c.last().tabs[1].id });
+  const d = at(); await d.send({ type: "ready" });
+  assert.deepEqual(titles(d), ["hormuz", "third"]);
+  assert.equal(statSync(join((d.view as any).stateDir, "open-chats.json")).mode & 0o777, 0o600);
+  for (const p of [a, b, c, d]) p.view.dispose();
+});
+
 test("choosing another model changes the shown tab only", async () => {
   const p = panel();
   await p.send({ type: "send", text: "hello" });

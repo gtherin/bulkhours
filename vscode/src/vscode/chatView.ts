@@ -18,12 +18,12 @@ import type { PageState } from "../core/render.ts";
 import { Versions } from "../core/versions.ts";
 import { movePage, showLink, showPage, tellPages, versionKept, type PageHistory, type PageSharing } from "./renderEditor.ts";
 import { userInfo } from "node:os";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { keeperOf, type Keep } from "../core/keptSession.ts";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Dashboards, dashboardsIn, freePort, hasOwn, ownPage, type Dashboard } from "../core/dashboards.ts";
-import { accounts, DASHBOARD, groupsOf, hubOf, keyOf, loginOf, oldShares, refresh, share, sharesIn, unshare, withoutKeys, type Group, type Hub, type Item, type Me, type Share } from "../core/sharing.ts";
+import { accounts, DASHBOARD, groupsOf, hubOf, keyOf, loginOf, oldShares, put, refresh, share, sharesIn, unshare, withoutKeys, type Group, type Hub, type Item, type Me, type Share } from "../core/sharing.ts";
 import { addNotice, plain } from "../core/transcript.ts";
 import { askingNow, waitingIn, entriesOf, mayWrite, pulse, sameShare, since, takeIn, togetherIn, turnsOf } from "../core/together.ts";
 import { adopted, copyOf, jupyterChats, type JupyterChat } from "../core/jupyterChats.ts";
@@ -53,7 +53,7 @@ const KEY_RETRIES = 20;
 const IDLE_MS = 15 * 60_000;
 // The open tabs of a project, as conversation records, back after a reload:
 // pointers only, the record stays the one source (ADR-0223).
-const OPEN_TABS = "bulkhours.tabs";
+const OPEN_TABS = "bulkhours.tabs", OPEN_CHATS = "open-chats.json";
 const KEEPER = "bulkhours.keeper";
 // The working folder last chosen in this window; none: the folder VS Code has open.
 const WORKING_FOLDER = "bulkhours.workingFolder";
@@ -146,6 +146,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
 
   // + : a new conversation in a new tab (an empty tab is reused).
   newChat(): void {
+    this.restore();
     const empty = this.tabs.find((t) => t.empty && !t.busy);
     this.show(empty ?? this.addTab());
   }
@@ -175,8 +176,28 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   }
 
   private saveTabs(): void {
-    const files = this.tabs.filter((t) => t.conversation).map((t) => t.conversation!.file);
-    void this.ctx.workspaceState?.update(OPEN_TABS, { files, active: this.active.conversation?.file ?? "" });
+    const files = this.tabs.filter((t) => t.conversation).map((t) => t.conversation!.file), active = this.active.conversation?.file ?? "";
+    void this.ctx.workspaceState?.update(OPEN_TABS, { files, active });
+    if (!this.school.connection || !this.restored) return;
+    try {
+      const all = (this.openChats()?.files ?? []).filter((f) => files.includes(f) || !this.shown.has(f));
+      mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+      put(join(this.stateDir, OPEN_CHATS), JSON.stringify({ files: [...new Set([...all, ...files])], active }), 0o600);
+      this.shown = new Set(files);
+    } catch (e) { this.log.append(`open chats not kept: ${(e as Error).message}\n`); }
+  }
+
+  // On a platform, the chats left open are kept with the person's account: in
+  // a browser, VS Code keeps a window's memory in that browser and by folder,
+  // and a chat was gone from the next one (owner, 2026-12-28: "is there a
+  // memory?"). Several windows write it: each takes out only what it closed.
+  private shown = new Set<string>();
+  private openChats(): { files: string[]; active: string } | undefined {
+    if (!this.school.connection) return undefined;
+    try {
+      const { files, active } = JSON.parse(readFileSync(join(this.stateDir, OPEN_CHATS), "utf8"));
+      return Array.isArray(files) ? { files: files.filter((f) => typeof f === "string"), active: String(active) } : undefined;
+    } catch { return undefined; }
   }
 
   // At the panel's first opening: the tabs open before the reload come back
@@ -186,11 +207,13 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
     this.restored = true;
     try {
       const folder = this.workingFolder();
-      if (!folder || !this.active.empty) return;
-      const saved = this.ctx.workspaceState?.get<{ files: string[]; active: string }>(OPEN_TABS);
+      if (!this.active.empty) return;
+      const here = this.ctx.workspaceState?.get<{ files: string[]; active: string }>(OPEN_TABS), kept = this.openChats();
+      const saved = kept && here?.active && kept.files.includes(here.active) ? { ...kept, active: here.active } : kept ?? here;
+      this.shown = new Set(saved?.files);
       const opened = saved?.files.length
         ? saved.files.map((f) => this.reopen(f))
-        : [this.store.latest(folder)];
+        : [folder ? this.store.latest(folder) : undefined];
       for (const o of opened) {
         if (!o) continue;
         const tab = this.active.empty ? this.active : this.addTab();
@@ -200,7 +223,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
       // A conversation prepared for this folder and never started gets its
       // own tab: whoever prepared it meant it to be used.
       const openFiles = new Set(this.tabs.map((x) => x.conversation?.file));
-      for (const c of this.store.list(folder)) {
+      for (const c of folder ? this.store.list(folder) : []) {
         if (!c.fresh || openFiles.has(c.file)) continue;
         const o = this.store.read(c.file);
         if (o) (this.active.empty ? this.active : this.addTab()).take(o);
@@ -492,6 +515,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   // A colleague's chat, in a tab of its own: read, and followed as it goes on.
   private readingTimer: ReturnType<typeof setInterval> | undefined;
   private openChat(s: Share): void {
+    this.restore();
     const open = this.tabs.find((x) => sameShare(x.reading?.file || x.shared, s.file));
     if (open) return this.show(open);
     const mine = mayWrite(s, this.me.username) ? this.store.joined(s.file) : undefined;
@@ -759,6 +783,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable, 
   // From the history: its tab if it is open, else a tab of its own.
   // `at`: the message to show, one found by search.
   async open(file: string, at?: { said: Said; typed: string }): Promise<void> {
+    this.restore();     // the list can be used before the panel was: the others stay
     const open = this.tabs.find((t) => t.conversation?.file === file);
     if (open) { this.show(open); return this.showSaid(open, at); }
     const o = this.store.read(file);

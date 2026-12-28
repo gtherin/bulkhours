@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.1 — 2026-12-28
+
+- On MaQI the chats you leave open are remembered with your account: they come back in another browser, another folder, and in both JupyterLab and VS Code. Before, VS Code kept them in the browser. A chat leaves the tabs only when you close it.
+- Opening a chat from the list before the panel had started no longer drops the other open chats.
+
 ## 1.12.0 — 2026-12-24
 
 - The list of chats (+, All chats) also searches what was said: your questions and the answers in all your chats, archived ones included. Every word must be in the same message, "in quotes" as written; case and accents do not count. A message picked opens its chat there, its words marked.
