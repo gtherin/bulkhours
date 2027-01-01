@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.2 — 2027-01-01
+
+- MaQI: the code model is GLM 5.4, same price as GLM 5.3, and it reads images you paste. Fast is the December version of DeepSeek V4.1 Flash.
+
 ## 1.12.1 — 2026-12-28
 
 - On MaQI the chats you leave open are remembered with your account: they come back in another browser, another folder, and in both JupyterLab and VS Code. Before, VS Code kept them in the browser. A chat leaves the tabs only when you close it.

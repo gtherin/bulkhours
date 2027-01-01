@@ -51,11 +51,12 @@
       "default_model": "fast",
       "model_vision": [
         "fast",
+        "code",
         "reasoning"
       ],
       "model_labels": {
         "fast": "DeepSeek V4.1 Flash",
-        "code": "GLM 5.3",
+        "code": "GLM 5.4",
         "reasoning": "Kimi K3.1 Pro"
       },
       "model_prices": {
