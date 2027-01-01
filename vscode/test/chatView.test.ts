@@ -101,12 +101,12 @@ after(() => views.forEach((v) => v.dispose()));
 
 function panel(signedIn = true, lang: "fr" | "en" = "en", schoolName = "IPSA",
                opts: { images?: boolean; fresh?: boolean; store?: string; idleMs?: number; commands?: boolean; state?: string;
-                      workspace?: Map<string, unknown>; platform?: boolean; secrets?: Map<string, string> } = {}) {
+                      workspace?: Map<string, unknown>; home?: string; platform?: boolean; secrets?: Map<string, string> } = {}) {
   // Each panel keeps its conversations in its own state folder (never the
   // real ~/.local/state/gateka), unless a test shares one on purpose.
   process.env.GATEKA_STATE_HOME = opts.state ?? mkdtempSync(join(tmpdir(), "bh-gstate-"));
   const env = { ...key.agent.env, ...(opts.images ? { FAKE_IMAGES: "1" } : {}), ...(opts.store ? { FAKE_STORE: opts.store } : {}),
-    ...(opts.commands ? { FAKE_COMMANDS: "1" } : {}) };
+    ...(opts.commands ? { FAKE_COMMANDS: "1" } : {}), ...(opts.home ? { DSH_HOME: opts.home } : {}) };
   const k = { ...key, agent: { ...key.agent, env } };
   const meters: unknown[] = [];
   let fetched = false;
@@ -1594,6 +1594,21 @@ test("an answer finished with nobody there is in the chat, once, and its process
   await b.send({ type: "sendWaiting", id: b.last().waiting[0].id });
   await happens("sent", () => /you said:/.test(answersOf(b)));
   assert.equal(b.last().waiting.length, 0);
+});
+
+test("a backup that answered is named, kept in the record, and only for its own answer", async () => {
+  const w = away(), home = mkdtempSync(join(tmpdir(), "bh-dsh-")), a = w.open({ home }), served = (p: any) => p.last().transcript.filter((e: any) => e.kind === "user").map((e: any) => e.served);
+  await a.send({ type: "ready" });
+  await a.send({ type: "send", text: "backup zai-org/GLM-5.3" });
+  await a.send({ type: "send", text: "hello" });
+  assert.deepEqual(served(a), ["zai-org/GLM-5.3", undefined]);
+  void a.send({ type: "send", text: "backup nvidia/Other" });
+  await happens("under way", () => /answering $/.test(answersOf(a)));
+  a.view.dispose();                                                      // finished with nobody there
+  await happens("its process gone", () => !keptIn(w.state).length);
+  const b = w.open({ home });
+  await b.send({ type: "ready" });
+  assert.deepEqual(served(b), ["zai-org/GLM-5.3", undefined, "nvidia/Other"]);
 });
 
 test("with nobody there the chat's rules decide, and what they put to the person waits for them", async () => {

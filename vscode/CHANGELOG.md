@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0 — 2027-01-01
+
+- When the model you chose is down, a backup answers and the chat says so over the answer: the name of the model that really gave it, and that yours was unavailable. It stays in the chat's record. MaQI's gateway has backups for each model since today.
+
 ## 1.12.2 — 2027-01-01
 
 - MaQI: the code model is GLM 5.4, same price as GLM 5.3, and it reads images you paste. Fast is the December version of DeepSeek V4.1 Flash.

@@ -61,7 +61,8 @@ export type Line =
   | ({ t: "header"; v: 1; created: string } & Header)
   | { t: "prompt"; content: ContentBlock[]; model?: string; at?: number }
   | { t: "update"; update: SessionUpdate }
-  | { t: "stop"; reason: string; at?: number }
+  // served: the backup that answered, the model asked for being down.
+  | { t: "stop"; reason: string; at?: number; served?: string }
   | ({ t: "session" } & Pick<Header, "agent" | "session" | "model">)
   | { t: "title"; title: string }
   // When questions asked before records held it were asked and answered: the
@@ -138,10 +139,10 @@ export class Conversation {
   // The answer under way, not written yet.
   running(): Line[] { return this.turn.map((e) => ({ t: "update", update: e.update as SessionUpdate })); }
 
-  end(reason: string): void {
+  end(reason: string, served = ""): void {
     this.append(this.running());
     this.turn = [];
-    this.write({ t: "stop", reason, at: Date.now() });
+    this.write({ t: "stop", reason, at: Date.now(), ...(served ? { served } : {}) });
   }
 
   switched(h: Pick<Header, "agent" | "session" | "model">): void { this.write({ t: "session", ...h }); }
@@ -398,7 +399,7 @@ export class ConversationStore {
         transcript = addUserPrompt(transcript, text, promptImages(l.content), by, { model: l.model ?? header?.model, at: l.at });
         pending = true;
       } else if (l.t === "update") { transcript = applyUpdate(transcript, l.update); pending = false; started = true; }
-      else if (l.t === "stop") { pending = false; started = true; transcript = answered(transcript, l.at); }
+      else if (l.t === "stop") { pending = false; started = true; transcript = answered(transcript, l.at, l.served); }
     }
     if (dates.size) {
       let n = -1;

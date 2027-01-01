@@ -116,6 +116,9 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
 #log { flex: 1; overflow: hidden auto; padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 12px; }
 .head { display: flex; align-items: center; gap: 6px; margin-bottom: -7px; font-size: .85em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .head.by { align-self: flex-end; }
+.head .served { color: var(--vscode-editorWarning-foreground); }
+.head:has(.served) { flex-wrap: wrap; }
+.head:has(.served) > * { flex-shrink: 0; max-width: 100%; }
 .head .name { font-weight: 600; color: var(--vscode-foreground); }
 .head .face img, .head .face b { box-sizing: border-box; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 10px; font-weight: 600; }
 .head .face b { border: 1px solid var(--accent); color: var(--vscode-foreground); background: var(--surface); }

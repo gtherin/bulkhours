@@ -9,6 +9,7 @@
 // A window is let in with a secret only the editor holds: a command the model
 // runs is the same user, and could otherwise come back as a window and approve
 // its own requests.
+import { servedBy } from "./servedBy.ts";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { hostname } from "node:os";
@@ -189,7 +190,7 @@ export class Keeper {
     this.going = undefined;
     if (!g) return;
     try {
-      if (!answeredIn(g.record)) this.said.end(this.last?.reason ?? "error");
+      if (!answeredIn(g.record)) this.said.end(this.last?.reason ?? "error", servedBy(this.s.launch.env, this.session?.sessionId ?? "", g.began));
       const s = this.shareOf(g);
       if (!s) return;
       finish(s, g.share!.me, g.share!.n, new Conversation(g.record));

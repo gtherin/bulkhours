@@ -1,7 +1,8 @@
 // A tiny ACP agent for tests: it echoes, reads a file, or asks before writing
 // one, so the client's whole round trip runs without a model or an API key.
 import { Readable, Writable } from "node:stream";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { zstdCompressSync } from "node:zlib";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
@@ -92,6 +93,14 @@ agent({ name: "fake-agent" })
       const stopped = cancelled.delete(params.sessionId);
       await say(client, params.sessionId, stopped ? "stopping" : "waited the whole second");
       return { stopReason: stopped ? "cancelled" : "end_turn" };
+    } else if (verb === "backup") {
+      // The gateway gave the question to another model: dsh's log says which.
+      const dir = join(process.env.DSH_HOME!, "sessions", "w", params.sessionId);
+      await say(client, params.sessionId, "answering ");
+      await new Promise((r) => setTimeout(r, 600));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "session.v4.jsonl.zstd"), zstdCompressSync(Buffer.from(JSON.stringify({ type: "assistant/message", time: Date.now(), response: { model: "code", responseModel: path } }) + "\n")), { flag: "a" });
+      await say(client, params.sessionId, "done");
     } else if (verb === "count") {
       for (let i = 1; i <= Number(path); i++) {
         if (cancelled.delete(params.sessionId)) return { stopReason: "cancelled" };

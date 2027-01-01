@@ -1244,7 +1244,7 @@ function safeLabel(f: () => string): string {
 
 // The panel's own words, sent once in the page as data (never as script).
 const PANEL_WORDS: MessageKey[] = ["signIn", "emptyChat", "placeholder", "send", "stop", "model", "thinking", "output", "noChange", "startingAgent",
-  "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "budgetTitle", "contextTitle", "removeImage",
+  "compact", "compactHint", "clear", "clearHint", "thinkingVerb", "servedInstead", "budgetTitle", "contextTitle", "removeImage",
   "suggestGraphs", "suggestExplain", "suggestBuild", "suggestFaster", "schoolModels", "yourAgents", "mic", "micWindows", "micMac", "seesImages", "lastActivity", "thisTurn",
   "newTab", "closeTab", "renameHint", "renameTab", "openInEditor", "recentTitle", "bringJupyter", "questionsCount", "pasteCode", "readOnly", "folderMove", "permShortAsk", "permShortRead", "runPending", "pendingHint",
   "folderTitle", "folderChoose", "folderFixed", "folderNone", "folderNoneHint", "dashboardOpen", "dashboardStop", "dashboardOwn", "dashboardOwnHint", "dashboardTheirHint", "shareChat", "sharedTitle", "shareWithHint", "sharedChat", "readingOf", "readingEnded", "readingCopy", "readingHint", "readingMayWrite", "join", "joinedInHint", "isAsking", "waitTurn", "sendLater", "waitingSend", "waitingDrop", "waitingHurry", "waitingImages",

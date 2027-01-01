@@ -74,6 +74,8 @@
     return `<time title="${esc(d.toLocaleString(lang, { dateStyle: "full", timeStyle: "medium" }))}">${esc(say)}</time>`;
   }
   const label = (id, s) => s.modelLabels[id] || id;
+  // A backup, by its provider's id: "zai-org/GLM-5.3" reads GLM 5.3.
+  const plainName = (id) => id.split("/").pop().replace(/[-_]+/g, " ");
   function asker(e, s) {
     const by = e.by || (s.reading ? s.reading.owner : s.me);
     return `<div class="head by">${by === s.me ? "" : `<span class="name">${esc(by)}</span>`}${clock(e.at)}<span class="face" title="${esc(by)}">${face({ avatar: (s.faces || {})[by] || "", name: by })}</span></div>`;
@@ -98,7 +100,7 @@
     return list.map((e, i) => {
       let head = "";
       if (e.kind === "user") { ask = e; head = asker(e, s); }
-      else if (ask && ask.model && e.kind !== "notice") { const by = label(ask.model, s); head = `<div class="head">${mark(by)}<span class="name">${esc(by)}</span>${clock(ask.done)}</div>`; ask = undefined; }
+      else if (ask && ask.model && e.kind !== "notice") { const asked = label(ask.model, s), by = ask.served ? plainName(ask.served) : asked; head = `<div class="head">${mark(by)}<span class="name">${esc(by)}</span>${clock(ask.done)}${ask.served ? `<span class="served">${esc(W.servedInstead.replace("{model}", asked))}</span>` : ""}</div>`; ask = undefined; }
       return head + folded(entry(e, s.busy && i === list.length - 1), `${s.tab}/${part}${i}`).replace(/^<(\w+) class="/, (m, tag) => `<${tag}${part ? "" : ` data-e="${i}"`} class="${enter(i) ? "enter " : ""}`);
     }).join("");
   }

@@ -8,8 +8,9 @@ export type PlanItem = { content: string; status: string };
 
 export type Entry =
   // by: who asked, in a chat several write in; model: who answers; at, done:
-  // when it was asked and answered (ms), unknown in records of before 1.5.
-  | { kind: "user"; text: string; images?: string[]; by?: string; model?: string; at?: number; done?: number }
+  // when it was asked and answered (ms), unknown in records of before 1.5;
+  // served: the backup that answered instead of `model`.
+  | { kind: "user"; text: string; images?: string[]; by?: string; model?: string; at?: number; done?: number; served?: string }
   | { kind: "agent"; text: string }
   | { kind: "thought"; text: string }
   | { kind: "plan"; entries: PlanItem[] }
@@ -31,9 +32,9 @@ export function addUserPrompt(t: Transcript, text: string, images: string[] = []
   return [...t, { kind: "user", text, ...(of.model ? { model: of.model } : {}), ...(of.at ? { at: of.at } : {}), ...(images.length ? { images } : {}), ...(by ? { by } : {}) }];
 }
 
-export function answered(t: Transcript, done?: number): Transcript {
+export function answered(t: Transcript, done?: number, served?: string): Transcript {
   const at = done ? t.reduce((last, e, i) => (e.kind === "user" ? i : last), -1) : -1;
-  return at < 0 ? t : t.map((e, i) => (i === at && e.kind === "user" ? { ...e, done } : e));
+  return at < 0 ? t : t.map((e, i) => (i === at && e.kind === "user" ? { ...e, done, ...(served ? { served } : {}) } : e));
 }
 
 export function addNotice(t: Transcript, text: string): Transcript {

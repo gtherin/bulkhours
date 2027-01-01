@@ -1,6 +1,7 @@
 // One conversation of the panel: its agent session, its messages, its record
 // (ADR-0223). Each tab runs on its own, so a long job keeps going in one tab
 // while the student asks something in another (owner, 2026-11-12).
+import { servedBy } from "../core/servedBy.ts";
 import * as vscode from "vscode";
 import type { ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentSession, type Host } from "../core/acpSession.ts";
@@ -161,6 +162,7 @@ export class Tab {
   private prime = false;
   // A conversation whose agent was paused: resumed at the next message if the
   // same agent and model are still chosen.
+  private launchEnv: Record<string, string> = {};
   private paused: { sessionId: string; launchKey: string } | undefined;
   private readonly asks = new Map<number, { ask: Ask; grant?: Grant; allow?: string; edits?: Proposed[]; resolve: (o: RequestPermissionOutcome) => void }>();
   private activityTimer: ReturnType<typeof setInterval> | undefined;
@@ -486,7 +488,7 @@ export class Tab {
       if (!written) this.conversation?.prompt(question, of);
       if (this.conversation && !this.title) this.title = this.host.store.read(this.conversation.file)?.title ?? "";
       const note = await this.noteFor(session), open = this.lock ? [] : activeFileContext();
-      await this.answers(() => session instanceof KeptSession ? session.prompt(text, open, images, preface, note, this.rules, this.goingOn(asked, began, s && n))
+      await this.answers(began, () => session instanceof KeptSession ? session.prompt(text, open, images, preface, note, this.rules, this.goingOn(asked, began, s && n))
         : session.prompt(text, open, images, preface, note));
     } finally { this.ends(began, s && n); }
     return true;
@@ -518,11 +520,13 @@ export class Tab {
     this.activityTimer.unref?.();
   }
 
-  private async answers(run: () => Promise<string>): Promise<void> {
+  private async answers(began: number, run: () => Promise<string>): Promise<void> {
     let stop = "error";
     try { stop = await run(); } finally {
-      this.conversation?.end(stop);
-      this.transcript = answered(this.transcript, Date.now());
+      const own = this.lock && { MAQI_DSH_HOME: `${this.lock.own}/dsh` };
+      const served = servedBy({ ...this.launchEnv, ...own }, this.session?.sessionId ?? "", began);
+      this.conversation?.end(stop, served);
+      this.transcript = answered(this.transcript, Date.now(), served);
     }
     this.held = stop !== "end_turn" && !this.hurried;
     if (stop !== "end_turn") this.transcript = addNotice(this.transcript, t(this.host.lang, "stopped", { reason: reason(this.host.lang, stop) }));
@@ -569,7 +573,7 @@ export class Tab {
     const end = found.ended();
     found.begin();
     this.host.changed(this);
-    try { await this.answers(() => end); } catch (e) { this.failed((e as Error).message); } finally { this.ends(g.began, g.share?.n); }
+    try { await this.answers(g.began, () => end); } catch (e) { this.failed((e as Error).message); } finally { this.ends(g.began, g.share?.n); }
     if (!this.held) await this.next();
   }
 
@@ -806,6 +810,7 @@ export class Tab {
     // dsh asks before every write: the working folder's rules answer (ask).
     launch.env.DSH_PERMISSION_MODE = "read-only";
     launch.env.BULKHOURS_MODEL = model;
+    this.launchEnv = launch.env;
     launch.env.BULKHOURS_BRAND = this.host.brand;
     // The session's own place for what it produces (tools, runs, notes).
     launch.env.GATEKA_SESSION_NAME = this.name;
